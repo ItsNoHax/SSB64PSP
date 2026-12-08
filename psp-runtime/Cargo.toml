@@ -14,7 +14,7 @@ description = "Layer C: shared PSP platform/rendering/runtime library used by ps
 [workspace]
 
 [dependencies]
-psp = { git = "https://github.com/ItsNoHax/rust-psp", rev = "fc98d348496011dcad8722e738611619bad1ec89", features = ["external-allocator"] }
+psp = { git = "https://github.com/ItsNoHax/rust-psp", rev = "8db3781f66f84f64e4f5f9891f5ff927f6e4c602", features = ["external-allocator"] }
 ssb-engine = { path = "../crates/ssb-engine", default-features = false }
 ssb-rom = { path = "../crates/ssb-rom", default-features = false }
 ssb-game = { path = "../crates/ssb-game", default-features = false }

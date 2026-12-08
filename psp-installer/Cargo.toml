@@ -11,7 +11,7 @@ description = "Layer C: the first-launch installer, `INSTALL.PBP` beside the gam
 [workspace]
 
 [dependencies]
-psp = { git = "https://github.com/ItsNoHax/rust-psp", rev = "fc98d348496011dcad8722e738611619bad1ec89" }
+psp = { git = "https://github.com/ItsNoHax/rust-psp", rev = "8db3781f66f84f64e4f5f9891f5ff927f6e4c602" }
 # The installer itself (`ssb_psp_runtime::installer`), which runs
 # `ssb-pack`'s build.
 ssb-psp-runtime = { path = "../psp-runtime", features = ["installer"] }

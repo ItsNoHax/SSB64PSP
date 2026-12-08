@@ -53,7 +53,7 @@ dependencies = [
 [[package]]
 name = "psp"
 version = "0.3.14"
-source = "git+https://github.com/ItsNoHax/rust-psp?rev=fc98d348496011dcad8722e738611619bad1ec89#fc98d348496011dcad8722e738611619bad1ec89"
+source = "git+https://github.com/ItsNoHax/rust-psp?rev=8db3781f66f84f64e4f5f9891f5ff927f6e4c602#8db3781f66f84f64e4f5f9891f5ff927f6e4c602"
 dependencies = [
  "bitflags",
  "libm",
