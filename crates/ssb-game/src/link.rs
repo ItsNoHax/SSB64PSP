@@ -392,12 +392,12 @@ pub fn spin_effect_ticks(f: &Fighter) -> Option<u16> {
 }
 
 /// `efManagerLinkSpinAttackMakeEffect`'s root `rotate.y`: 30 degrees
-/// facing right, 210 facing left.
+/// facing right, 210 facing left, each `F_CLC_DTOR32` (efmanager.c:5559).
 pub fn spin_effect_rotate_y(f: &Fighter) -> f32 {
     if f.facing.sign() > 0.0 {
-        30.0f32.to_radians()
+        ssb_engine::math::f_clc_dtor32(30.0)
     } else {
-        210.0f32.to_radians()
+        ssb_engine::math::f_clc_dtor32(210.0)
     }
 }
 

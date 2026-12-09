@@ -1264,9 +1264,10 @@ impl YoshiEgg {
         } else {
             self.is_spin = true;
             self.velocity = Self::launch_velocity(self.throw_force, self.stick_x, self.lr);
-            self.spin_step = (f32::from(self.throw_force) * EGGTHROW_ANGLE_FORCE_MUL
-                + EGGTHROW_ANGLE_ADD)
-                .to_radians();
+            // `F_CLC_DTOR32(...)` (wpyoshieggthrow.c:140).
+            self.spin_step = ssb_engine::math::f_clc_dtor32(
+                f32::from(self.throw_force) * EGGTHROW_ANGLE_FORCE_MUL + EGGTHROW_ANGLE_ADD,
+            );
             self.position.z = 0.0;
         }
         let from = self.position;

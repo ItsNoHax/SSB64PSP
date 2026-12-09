@@ -200,8 +200,17 @@ pub const Z_LIMIT: f32 = 60.0;
 /// TopN's scale, the fighter's `attr->size`
 /// (`DObjGetStruct(fighter_gobj)->scale`): a roll or a tilt carries Mario
 /// 1.12 times its clip's TransN (RE-466).
+///
+/// The depth step (`ftphysics.c:173-178`) is TransN's local X times
+/// `-lr * scale`, flipped with X when `lr * rotate.y < 0`: `-lr` times
+/// that flip is `-facing`, the same axis map as the airborne
+/// [`apply_air_vel_transn_all`]. `ftPhysicsSetGroundVelTransferAir` adds it
+/// to `vel_air.z` after the jostle's clamp (`ftphysics.c:35`); the port's
+/// ground step reads it from `vel_ground.z`. `ftMainSetStatus` zeroes it
+/// (`ftmain.c:4484`).
 pub fn apply_ground_vel_transn(p: &mut PhysicsState, motion: RootMotion, facing: f32, size: f32) {
     p.vel_ground.x = motion.delta.z * size * facing;
+    p.vel_ground.z = -motion.delta.x * facing * size;
 }
 
 /// `ftPhysicsApplyAirVelTransNAll` @ 0x800D93E4 via
@@ -902,6 +911,32 @@ mod tests {
             1.0,
         );
         assert_eq!(p.vel_ground.x, -12.0);
+    }
+
+    /// `ftphysics.c:173-178`: `vel_ground.z = dx * -lr * scale`, negated
+    /// with X when `lr * rotate.y < 0`. Every `lr`/yaw pair against the
+    /// port's `facing` (the sign of TopN's yaw), bit for bit.
+    #[test]
+    fn transn_ground_depth_follows_the_decomp_sign_flip() {
+        let (dx, dz, scale) = (3.3_f32, 7.1_f32, 1.12_f32);
+        for lr in [1.0_f32, -1.0] {
+            for rotate_y in [core::f32::consts::FRAC_PI_2, -core::f32::consts::FRAC_PI_2] {
+                let (mut gx, mut gz) = (dz * scale, dx * -lr * scale);
+                if lr * rotate_y < 0.0 {
+                    gx = -gx;
+                    gz = -gz;
+                }
+                let mut p = PhysicsState::default();
+                let motion = RootMotion {
+                    delta: Vec3::new(dx, 0.0, dz),
+                    ..Default::default()
+                };
+                apply_ground_vel_transn(&mut p, motion, rotate_y.signum(), scale);
+                // The port's ground X is world-space: the decomp's `lr * x`.
+                assert_eq!(p.vel_ground.x.to_bits(), (lr * gx).to_bits());
+                assert_eq!(p.vel_ground.z.to_bits(), gz.to_bits());
+            }
+        }
     }
 
     #[test]

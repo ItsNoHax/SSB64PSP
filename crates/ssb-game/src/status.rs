@@ -4333,6 +4333,11 @@ pub fn set_any_status_preserve(
     f.topn_lr = f.facing.sign();
     f.topn_rotate_x = 0.0;
     f.topn_rotate_z = 0.0;
+    // `fp->physics.vel_ground.z = 0.0F` (ftmain.c:4484, non-Demo only): the
+    // TransN depth step stops with its status.
+    if !f.is_demo {
+        f.physics.vel_ground.z = 0.0;
+    }
     if !preserve.hit {
         crate::combat::clear_attack_colls(f);
     }

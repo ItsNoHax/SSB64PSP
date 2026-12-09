@@ -1993,3 +1993,50 @@ fn falcon_dive_counts_flag2_on_falling_map_frames_only() {
         AnyStatus::Captain(CaptainStatus::SpecialAirHi)
     );
 }
+
+/// `mpCommonRunFighterAllCollisions` (mpcommon.c:205-215): a ground substep
+/// that sweeps onto a new floor line sets `is_coll_end = FALSE`, so the
+/// remaining substeps of a >250-unit move run on the new line.
+#[test]
+fn a_ground_move_onto_a_new_floor_line_runs_the_remaining_substeps() {
+    let flat = surface(Kind::Floor, 1, (-1000, 0), (1000, 0), 0);
+    // Slope 1/4, crossing y = 0 at x = 100.
+    let ramp = surface(Kind::Floor, 2, (-100, -50), (2000, 475), 0);
+    // 900 units: four substeps of 225; the second lands on the ramp at 150.
+    let (m, c) = move_ground(
+        &BODY,
+        Vec3::new(-300.0, 0.0, 0.0),
+        Vec3::new(600.0, 0.0, 0.0),
+        1,
+        false,
+        || [flat, ramp],
+    );
+    assert_eq!(m.floor.map(|f| f.line), Some(2));
+    assert!(c.floor);
+    assert!((m.pos.x - 600.0).abs() < 1e-3, "{:?}", m.pos);
+    assert!((m.pos.y - 125.0).abs() < 1e-3, "{:?}", m.pos);
+}
+
+/// The same landing runs `mpProcessRunFloorEdgeAdjust` (mpcommon.c:209): a
+/// wall inside the body's width on the new line, out of reach of the
+/// substep's own wall probes, pushes the fighter back along the new floor.
+#[test]
+fn a_ground_move_onto_a_new_floor_line_runs_the_floor_edge_adjust() {
+    let flat = surface(Kind::Floor, 1, (-1000, 0), (1000, 0), 0);
+    let ramp = surface(Kind::Floor, 2, (-100, -50), (2000, 475), 0);
+    let wall = surface(Kind::LeftWall, 3, (159, 21), (159, 40), 0);
+    let (m, c) = move_ground(
+        &BODY,
+        Vec3::new(-75.0, 0.0, 0.0),
+        Vec3::new(150.0, 0.0, 0.0),
+        1,
+        false,
+        || [flat, ramp, wall],
+    );
+    assert_eq!(m.floor.map(|f| f.line), Some(2));
+    assert!(c.floor);
+    assert!(c.left_wall.is_none());
+    // Without the adjust the landing stands at (150, 12.5).
+    assert!((m.pos.x - 149.0).abs() < 1e-3, "{:?}", m.pos);
+    assert!((m.pos.y - 12.25).abs() < 1e-3, "{:?}", m.pos);
+}

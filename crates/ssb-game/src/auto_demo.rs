@@ -291,11 +291,12 @@ impl AutoDemo {
     }
 
     /// `scAutoDemoSetCameraPlayerZoom`: a random eye angle on each axis,
-    /// x first.
+    /// x first, each `F_CLC_DTOR32` (scautodemo.c:272-273).
     fn zoom(&self, player: usize, world: &mut dyn World) {
+        use ssb_engine::math::f_clc_dtor32;
         let x = ZOOM_EYE_X[world.rand(ZOOM_EYE_X.len() as i32) as usize];
         let y = ZOOM_EYE_Y[world.rand(ZOOM_EYE_Y.len() as i32) as usize];
-        world.zoom(player, (x.to_radians(), y.to_radians()));
+        world.zoom(player, (f_clc_dtor32(x), f_clc_dtor32(y)));
     }
 }
 

@@ -895,7 +895,8 @@ fn falcon_punch_angle(stick_y: i32) -> f32 {
     if stick_y < 0 {
         y = -y;
     }
-    (y * 30) as f32 / 40.0 * (core::f32::consts::PI / 180.0)
+    // `F_CLC_DTOR32((temp_stick_y * 30) / 40.0F)` (ftkirbycopycaptainspecialn.c:55).
+    ssb_engine::math::f_clc_dtor32((y * 30) as f32 / 40.0)
 }
 
 /// `ftKirbyCopyCaptainSpecialAirNProcPhysics`: `FalconPunchAir` sets flags

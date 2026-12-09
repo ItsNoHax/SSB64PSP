@@ -616,10 +616,13 @@ pub fn apply_air_physics(f: &mut Fighter) -> bool {
             if f.motion_script.flags[1] != 0 {
                 f.motion_script.flags[1] = 0;
                 let y = i32::from(f.input.stick_y);
-                let magnitude = (y.abs().min(50) - 10).max(0) as f32;
-                let angle = magnitude * 30.0 / 40.0
-                    * (core::f32::consts::PI / 180.0)
-                    * if y < 0 { -1.0 } else { 1.0 };
+                // `ftCaptainSpecialNGetAngle` (ftcaptainspecialn.c:50):
+                // `F_CLC_DTOR32((temp_stick_y * 30) / 40.0F)`.
+                let mut t = (y.abs().min(50) - 10).max(0);
+                if y < 0 {
+                    t = -t;
+                }
+                let angle = ssb_engine::math::f_clc_dtor32((t * 30) as f32 / 40.0);
                 let (sin, cos) = sin_cos(angle);
                 f.physics.vel_air.y = sin * PUNCH_VEL_BASE;
                 f.physics.vel_air.x = cos * f.facing.sign() * PUNCH_VEL_BASE;

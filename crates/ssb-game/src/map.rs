@@ -282,6 +282,17 @@ where
     query_at(surfaces, kind, from, to, true)
 }
 
+/// `moving`: the `...LineCollisionDiff` form, `from` shifted by its group's
+/// speed this tic.
+///
+/// Not modelled: `mpProcess*` picks `Same` instead when
+/// `coll_data->update_tic == gMPCollisionUpdateTic` (mpprocess.c:489,
+/// 1008, ...). The tic advances at priority 4 (`mpcollision.c:3774/3780`),
+/// so a pass is `Same` only on a second `mpProcessUpdateMain` in one tic, or
+/// after the tic was stamped this frame: an item or weapon made after the
+/// yakumono update (`wpmanager.c:297`, `itmanager.c:409`) or a
+/// `mpCommonRun*CollisionDefault` (`mpcommon.c:949`). Only a moving group
+/// (non-zero speed) tells the two apart.
 fn query_at<I, F>(
     surfaces: &F,
     kind: Kind,
@@ -1491,7 +1502,7 @@ pub fn move_ground_pushed<I, F>(
     from: Vec3,
     to: Vec3,
     push: Vec3,
-    line: u16,
+    mut line: u16,
     stop_edge: bool,
     cliff_edge_query: Option<CliffEdge>,
     surfaces: F,
@@ -1614,9 +1625,32 @@ where
         )
         .filter(|(h, _)| h.line != line)
         {
+            // `mpCommonRunFighterAllCollisions` (mpcommon.c:205-215):
+            // `mpProcessSetLandingFloor`, `mpProcessRunFloorEdgeAdjust`,
+            // FLOOREDGE cleared and `is_coll_end = FALSE`, so the remaining
+            // substeps run on the new line, past a wall hit or a teeter.
             moved = land(&surfaces, coll, moved.pos, hit);
+            if let Some(floor) = moved.floor {
+                adjust_edges(
+                    &surfaces,
+                    *coll,
+                    &mut moved.pos,
+                    Kind::Floor,
+                    Contact {
+                        line: floor.line,
+                        flags: floor.flags,
+                        normal: floor.normal,
+                    },
+                );
+                line = floor.line;
+            }
             contacts.floor = moved.floor.is_some();
-            return (moved, contacts);
+            contacts.floor_edge = false;
+            if i + 1 == steps {
+                return (moved, contacts);
+            }
+            pos = moved.pos;
+            continue;
         }
         if let Some(edge) = teeter {
             contacts.floor = false;

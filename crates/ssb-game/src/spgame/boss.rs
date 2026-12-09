@@ -636,7 +636,8 @@ fn scatter(e: &mut Effect, x: Extents) {
         0 => angle += 270,
         _ => {}
     }
-    e.rotate_z = (angle as f32).to_radians();
+    // `F_CLC_DTOR32(angle)` (sc1pgameboss.c:677).
+    e.rotate_z = ssb_engine::math::f_clc_dtor32(angle as f32);
 }
 
 #[cfg(test)]

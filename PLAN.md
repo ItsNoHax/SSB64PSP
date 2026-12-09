@@ -58,7 +58,7 @@
 | Task | Remaining / acceptance | Refs |
 |---|---|---|
 | 1P intro frozen models | Replay still re-issues every node's commands (0.8 ms per model): PSP-1000 Polygon Team intro 28 ms (31 fps), Yoshi Team at the 16.7 ms edge. Recorded command replay; acceptance: both intros 60 FPS on a PSP-1000 | RE-576, RE-590 |
-| Boot time | Owner boot is slow, unexplained on the PSP-2000 (534 to about 417 ms to frame 1, RE-582); suspect the stale 64 MB `ms0:/PSP/GAME/ssb64/ssb64.pak` (now a fatal mismatch screen). Acceptance: owner XMB `boot.log` (PSP-1000 and Slim) with pack v149; then pack bytes (fighter-only tables out of the resident prefix, audio prefix); `load_pack` errors to the fatal screen | RE-582 |
+| Boot time | Owner boot is slow, unexplained on the PSP-2000 (534 to about 417 ms to frame 1, RE-582); suspect the stale 64 MB `ms0:/PSP/GAME/ssb64/ssb64.pak` (now a fatal mismatch screen). Acceptance: owner XMB `boot.log` (PSP-1000 and Slim) with pack v150; then pack bytes (fighter-only tables out of the resident prefix, audio prefix); `load_pack` errors to the fatal screen | RE-582 |
 | Campaign by hand | PSP-2000, current production EBOOT: campaign past Race to the Finish; then RE-476/RE-477 checks | RE-476–RE-478 |
 | Hardware acceptance | Re-capture goldens on PSP | RE-273, RE-284, RE-320, RE-326, RE-339, RE-341; second-unit 30-minute run done (RE-590) |
 

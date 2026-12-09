@@ -679,10 +679,11 @@ fn approach_target_distance(current: f32, requested: f32) -> f32 {
 /// `func_ovl2_8010C3C0` + `gmCameraGetAdjustAtAngle` combined
 /// (`gm/gmcamera.c:507`/`320`): a unit eye-direction vector derived from
 /// the look-at point `at`, nudged by the stage's own `light_angle.z`.
+/// Every conversion is `F_CLC_DTOR32` (gmcamera.c:511-529).
 fn eye_direction(at: Vec3, light_angle_z_radians: f32, pause_eye: (f32, f32)) -> Vec3 {
-    let y =
-        (-((at.y - 900.0) / 133.0).to_radians()).clamp((-7.0f32).to_radians(), 5.0f32.to_radians());
-    let x = (-(at.x / 133.0).to_radians()).clamp((-17.5f32).to_radians(), 17.5f32.to_radians());
+    use ssb_engine::math::f_clc_dtor32;
+    let y = (-f_clc_dtor32((at.y + -900.0) / 133.0)).clamp(f_clc_dtor32(-7.0), f_clc_dtor32(5.0));
+    let x = (-f_clc_dtor32(at.x / 133.0)).clamp(f_clc_dtor32(-17.5), f_clc_dtor32(17.5));
     adjust_at_angle(x, y, light_angle_z_radians, pause_eye)
 }
 

@@ -277,7 +277,9 @@ pub fn pound_angle(stick_y: i32) -> f32 {
     if stick_y < 0 {
         y = -y;
     }
-    (y * 20) as f32 / 40.0 * (core::f32::consts::PI / 180.0)
+    // `F_CLC_DTOR32((temp_stick_y * 20) / 40.0F)` (ftpurinspecialn.c:48,
+    // ftkirbycopypurinspecialn.c:46).
+    ssb_engine::math::f_clc_dtor32((y * 20) as f32 / 40.0)
 }
 
 /// `ftPurinSpecialAirNProcPhysics`. Flag 2 is 0 before the boost, 1 from

@@ -17,7 +17,7 @@
 //! callers outside the frame pipeline. A caller with no posed joints falls
 //! back to one sphere of [`mario_hurtbox_radius`] at the fighter's root.
 
-use ssb_engine::math::{sin_cos, Vec3};
+use ssb_engine::math::{f_clc_dtor32, sin_cos, Vec3};
 
 use crate::fighter::Fighter;
 use crate::status::{self, AnyStatus, Status, StatusTiming};
@@ -100,22 +100,28 @@ const SAKURAI_ANGLE_SENTINEL: i32 = 361;
 /// below 32, otherwise a near-vertical jump from 0 to the 42.5-degree cap
 /// within about a tenth of a unit of knockback past 32 — this is the original
 /// formula's own coarseness, not a bug introduced here.
+///
+/// Every conversion is `F_CLC_DTOR32` (`ftcommondamage.c:291/303`,
+/// `ftcommon.h:99-100`), which rounds differently from `to_radians` at some
+/// angles; the clamp compares radians, as the original does.
 pub fn sakurai_angle_radians(angle_i: i32, target_airborne: bool, knockback: f32) -> f32 {
     if angle_i != SAKURAI_ANGLE_SENTINEL {
-        return (angle_i as f32).to_radians();
+        return f_clc_dtor32(angle_i as f32);
     }
     if target_airborne {
-        return SAKURAI_ANGLE_DEFAULT_AR_DEG.to_radians();
+        return f_clc_dtor32(SAKURAI_ANGLE_DEFAULT_AR_DEG);
     }
     if knockback < SAKURAI_KNOCKBACK_LOW {
-        return SAKURAI_ANGLE_LOW_GR_DEG.to_radians();
+        return SAKURAI_ANGLE_LOW_GR_DEG;
     }
-    let mut deg =
-        ((knockback - SAKURAI_KNOCKBACK_LOW) / 0.099998474) * SAKURAI_ANGLE_HIGH_GD_DEG + 1.0;
-    if deg > SAKURAI_ANGLE_HIGH_GD_DEG {
-        deg = SAKURAI_ANGLE_HIGH_GD_DEG;
+    let angle = f_clc_dtor32(
+        ((knockback - SAKURAI_KNOCKBACK_LOW) / 0.099998474) * SAKURAI_ANGLE_HIGH_GD_DEG + 1.0,
+    );
+    let high_gr = f_clc_dtor32(SAKURAI_ANGLE_HIGH_GD_DEG);
+    if angle > high_gr {
+        return high_gr;
     }
-    deg.to_radians()
+    angle
 }
 
 /// `ftParamGetCommonKnockback` @ `ftparam.c:1451` for a hitbox, with
@@ -942,6 +948,51 @@ mod tests {
     fn a_literal_angle_bypasses_sakurai_entirely() {
         let angle = sakurai_angle_radians(90, false, 5.0);
         assert!((angle - 90.0f32.to_radians()).abs() < 1e-6);
+    }
+
+    /// `F_CLC_DTOR32(x) = (x * PI32) / 180.0F` (`macros.h:42`), bit for bit:
+    /// the hand-written two-step form, which `to_radians` (one multiply by
+    /// `DTOR32`) misses at 80 degrees, among others.
+    #[test]
+    fn knockback_angles_are_f_clc_dtor32_bit_for_bit() {
+        let clc = |deg: f32| (deg * core::f32::consts::PI) / 180.0_f32;
+        for deg in [45, 80, 20, 210, 7, 10, 17, 300] {
+            let got = sakurai_angle_radians(deg, false, 0.0);
+            assert_eq!(got.to_bits(), clc(deg as f32).to_bits(), "{deg}");
+        }
+        assert_ne!(80.0_f32.to_radians().to_bits(), clc(80.0).to_bits());
+        assert_eq!(
+            sakurai_angle_radians(361, true, 0.0).to_bits(),
+            clc(43.0).to_bits()
+        );
+        // The ramp: `(kb - 32) / 0.099998474 * 42.5 + 1` degrees, below the
+        // 42.5-degree cap at kb = 32.02 (`ftcommondamage.c:303`).
+        let kb = 32.02_f32;
+        let deg = ((kb - 32.0) / 0.099998474) * 42.5 + 1.0;
+        assert!(deg < 42.5);
+        assert_eq!(
+            sakurai_angle_radians(361, false, kb).to_bits(),
+            clc(deg).to_bits()
+        );
+        assert_eq!(
+            sakurai_angle_radians(361, false, 40.0).to_bits(),
+            clc(42.5).to_bits()
+        );
+    }
+
+    /// `ftPurinSpecialNGetAngle` (ftpurinspecialn.c:48): the stick's integer
+    /// step, `/ 40.0F`, then `F_CLC_DTOR32`, in that order.
+    #[test]
+    fn the_pound_stick_angle_is_f_clc_dtor32_of_the_scaled_stick() {
+        let clc = |deg: f32| (deg * core::f32::consts::PI) / 180.0_f32;
+        for (stick, t) in [(50, 40), (30, 20), (-27, -17), (17, 7), (5, 0)] {
+            let want = clc((t * 20) as f32 / 40.0);
+            assert_eq!(
+                crate::purin::pound_angle(stick).to_bits(),
+                want.to_bits(),
+                "{stick}"
+            );
+        }
     }
 
     #[test]

@@ -130,14 +130,16 @@ pub const ZOOM_FOV: f32 = 29.0;
 
 /// `ifCommonBattlePauseUpdateInterface`'s stick: past 8 on an axis, turn
 /// the view by `stick * 0.000333` radians, within ±50° across and ±20°
-/// up and down (Y inverted).
+/// up and down (Y inverted); the limits are `F_CLC_DTOR32`
+/// (ifcommon.c:2998-3017).
 pub fn steer(eye: &mut (f32, f32), stick_x: i8, stick_y: i8) {
+    use ssb_engine::math::f_clc_dtor32;
     let (x, y) = (f32::from(stick_x), f32::from(stick_y));
     if x.abs() > 8.0 {
-        eye.0 = (eye.0 + x * 0.000333).clamp((-50.0f32).to_radians(), 50.0f32.to_radians());
+        eye.0 = (eye.0 + x * 0.000333).clamp(f_clc_dtor32(-50.0), f_clc_dtor32(50.0));
     }
     if y.abs() > 8.0 {
-        eye.1 = (eye.1 - y * 0.000333).clamp((-20.0f32).to_radians(), 20.0f32.to_radians());
+        eye.1 = (eye.1 - y * 0.000333).clamp(f_clc_dtor32(-20.0), f_clc_dtor32(20.0));
     }
 }
 
@@ -254,7 +256,11 @@ mod tests {
         for _ in 0..1000 {
             steer(&mut eye, 80, -80);
         }
-        assert_eq!(eye, (50.0f32.to_radians(), 20.0f32.to_radians()));
+        // F_CLC_DTOR32 (ifcommon.c:2998-3017): 20° is 1 ulp above to_radians.
+        let clc = |deg: f32| (deg * core::f32::consts::PI) / 180.0_f32;
+        assert_eq!(eye.0.to_bits(), clc(50.0).to_bits());
+        assert_eq!(eye.1.to_bits(), clc(20.0).to_bits());
+        assert_ne!(clc(20.0).to_bits(), 20.0f32.to_radians().to_bits());
         for _ in 0..60 {
             ease_back(&mut eye, (0.0, 0.0));
         }
