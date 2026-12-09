@@ -30,7 +30,7 @@ use crate::{Error, Result};
 
 /// `ITAttackEvent[4]` tables (`ll*AttackEvents`, `reloc_data.us.h`): the
 /// constant's name, file and offset.
-pub const ATTACK_EVENTS: [(&str, u32, u32); 8] = [
+pub const ATTACK_EVENTS: [(&str, u32, u32); 9] = [
     ("CAPSULE", 251, 0x98),
     ("MSBOMB", 251, 0x404),
     ("BOMBHEI", 251, 0x46C),
@@ -39,6 +39,7 @@ pub const ATTACK_EVENTS: [(&str, u32, u32); 8] = [
     ("EGG", 251, 0xB14),
     ("LINK_BOMB", 225, 0x88),
     ("TARUBOMB", 0x127, 0xF0),
+    ("MARUMINE", 264, 0x14C),
 ];
 /// Events per table.
 pub const ATTACK_EVENT_COUNT: usize = 4;
@@ -196,6 +197,51 @@ fn floats(c: &Ctx, (file, at, count): (u32, usize, usize)) -> Result<Vec<u8>> {
     Ok(le_bytes(&f, f32::to_le_bytes))
 }
 
+// `ITMonsterEvent` (`ittypes.h`, `MONSTER_EVENT_SIZE` bytes), IDO layout:
+// `timer:8`, `angle:10` (signed), `damage:8` in the first word, MSB first;
+// `size` the next halfword; `knockback_scale`, `knockback_weight`,
+// `knockback_base`, `element` words at 0x08..0x17; `can_setoff:1` the top
+// bit of 0x18; `shield_damage` at 0x1C; `fgm_id` (`item_sounds`) at 0x20.
+use crate::item_sounds::MONSTER_EVENT_SIZE;
+
+/// `ITMonsterEvent`s per `ll*HitParties` table.
+pub const MONSTER_EVENT_COUNT: usize = 2;
+/// Words per decoded `ITMonsterEvent` in `TableId::MonsterEvents`.
+pub const MONSTER_EVENT_WORDS: usize = 10;
+
+/// One `ITMonsterEvent`: `[timer, angle, damage, size, knockback_scale,
+/// knockback_weight, knockback_base, element, can_setoff, shield_damage]`.
+fn monster_event(data: &[u8], at: usize) -> Result<[i32; MONSTER_EVENT_WORDS]> {
+    let [timer, angle, damage, size] = attack_event(data, at)?;
+    let word = |off: usize| be_u32(data, at + off).map(|w| w as i32);
+    Ok([
+        timer,
+        angle,
+        damage,
+        size,
+        word(0x08)?,
+        word(0x0C)?,
+        word(0x10)?,
+        word(0x14)?,
+        (be_u32(data, at + 0x18)? >> 31) as i32,
+        word(0x1C)?,
+    ])
+}
+
+/// `TableId::MonsterEvents`: both events of each
+/// [`item_sounds::MONSTER_EVENTS`](crate::item_sounds::MONSTER_EVENTS)
+/// table, [`MONSTER_EVENT_WORDS`] each.
+pub fn monster_events_bytes(c: &Ctx) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    for (_, file, at) in crate::item_sounds::MONSTER_EVENTS {
+        let data = c.rom.file(file)?.data;
+        for i in 0..MONSTER_EVENT_COUNT {
+            out.extend(monster_event(&data, at as usize + i * MONSTER_EVENT_SIZE)?);
+        }
+    }
+    Ok(le_bytes(&out, i32::to_le_bytes))
+}
+
 /// `TableId::ContainerVelocitiesY`.
 pub fn container_velocities_bytes(c: &Ctx) -> Result<Vec<u8>> {
     floats(c, CONTAINER_VELOCITIES_Y)
@@ -218,6 +264,24 @@ mod tests {
         d.extend_from_slice(&150u16.to_be_bytes());
         d.extend_from_slice(&[0, 0]);
         assert_eq!(attack_event(&d, 0).unwrap(), [4, -30, 20, 150]);
+    }
+
+    #[test]
+    fn monster_events_decode_every_field() {
+        // timer 8, angle 361, damage 18, size 300; kb 40/0/70, element 1,
+        // can_setoff, shield_damage -3.
+        let w: u32 = (8 << 24) | ((361 & 0x3FF) << 14) | (18 << 6);
+        let mut d = w.to_be_bytes().to_vec();
+        d.extend_from_slice(&300u16.to_be_bytes());
+        d.extend_from_slice(&[0, 0]);
+        for v in [40u32, 0, 70, 1, 1 << 31, -3i32 as u32, 0x0001_0000] {
+            d.extend_from_slice(&v.to_be_bytes());
+        }
+        assert_eq!(d.len(), MONSTER_EVENT_SIZE);
+        assert_eq!(
+            monster_event(&d, 0).unwrap(),
+            [8, 361, 18, 300, 40, 0, 70, 1, 1, -3]
+        );
     }
 
     #[test]

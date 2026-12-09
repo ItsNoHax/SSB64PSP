@@ -3457,8 +3457,16 @@ fn pause_frame(
         right: f32::from(stage.camera.right),
     };
     match b.status {
-        GameStatus::Go if pressed.contains(N64Buttons::START) && !pl.fighter.dead.is_menu_ignore => {
-            let kind = if bonus.is_some() { PauseKind::Bonus } else { pause::kind_for(pl.fighter.pos, bounds) };
+        GameStatus::Go if pressed.contains(N64Buttons::START) => {
+            let Some(kind) = pause::go_start_kind(
+                pause::sleep_ignores_pause(b, &pl.fighter),
+                pl.fighter.dead.is_menu_ignore,
+                bonus.is_some(),
+                pl.fighter.pos,
+                bounds,
+            ) else {
+                return;
+            };
             hud.pause = Some(PauseState {
                 retry: bonus.as_deref().is_some_and(|b| b.practice),
                 kind,

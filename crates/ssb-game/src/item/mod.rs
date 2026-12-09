@@ -205,7 +205,7 @@ pub(crate) fn decode_attribute_list<const N: usize>(ids: [usize; N]) -> [ItemAtt
 pub mod attack_events {
     use ssb_tables::{Decoded, Table, TableId};
     type Events = [(u16, i32, i32, f32); 4];
-    static WORDS: Table<[[[i32; 4]; 4]; 8]> = Table::new(TableId::ItemAttackEvents);
+    static WORDS: Table<[[[i32; 4]; 4]; 9]> = Table::new(TableId::ItemAttackEvents);
     fn decode(i: usize) -> Events {
         WORDS[i].map(|[timer, angle, damage, size]| (timer as u16, angle, damage, size as f32))
     }
@@ -217,6 +217,8 @@ pub mod attack_events {
     pub static EGG: Decoded<Events> = Decoded::new(|| decode(5));
     pub static LINK_BOMB: Decoded<Events> = Decoded::new(|| decode(6));
     pub static TARUBOMB: Decoded<Events> = Decoded::new(|| decode(7));
+    /// `llGRYamabukiMapMarumineAttackEvents` (file 264).
+    pub static MARUMINE: Decoded<Events> = Decoded::new(|| decode(8));
 }
 
 /// `ITEM_ALLOC_MAX`.

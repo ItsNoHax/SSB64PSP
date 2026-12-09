@@ -890,6 +890,27 @@ impl Battle {
     /// ([`crate::dead::update_sleep`]). Returns the stolen player.
     pub fn steal_stock(&mut self, thief: u8) -> Option<u8> {
         let t = usize::from(thief).min(3);
+        let (from, count) = self.steal_from(thief);
+        if count == 0 {
+            return None;
+        }
+        let stolen = from[crate::rng::rand_int_range(count as i32) as usize];
+        self.players[usize::from(stolen)].stock_count -= 1;
+        self.players[t].stock_count = -2;
+        Some(stolen)
+    }
+
+    /// Whether sleeping player `thief` has a teammate to steal from: the
+    /// `active_teammate_count != 0` of `ftCommonSleepCheckIgnorePauseMenu`
+    /// (`ftcommonsleep.c:24-44`), the same walk as [`Self::steal_stock`].
+    pub fn has_steal_target(&self, thief: u8) -> bool {
+        self.steal_from(thief).1 != 0
+    }
+
+    /// `steal_from_player` and `active_teammate_count` of the steal walk
+    /// (`ftcommonsleep.c:24-39`, `:79-92`).
+    fn steal_from(&self, thief: u8) -> ([u8; 4], usize) {
+        let t = usize::from(thief).min(3);
         let team = self.players[t].team;
         let mut from = [0u8; 4];
         let (mut count, mut most) = (0usize, 0i8);
@@ -904,13 +925,7 @@ impl Battle {
             from[count] = j as u8;
             count += 1;
         }
-        if count == 0 {
-            return None;
-        }
-        let stolen = from[crate::rng::rand_int_range(count as i32) as usize];
-        self.players[usize::from(stolen)].stock_count -= 1;
-        self.players[t].stock_count = -2;
-        Some(stolen)
+        (from, count)
     }
 
     /// The end of a steal's wait: the thief has one life

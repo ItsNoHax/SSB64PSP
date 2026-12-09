@@ -107,41 +107,55 @@ fn kind(item: &Item) -> Kind {
     k
 }
 
-/// The two `ITMonsterEvent`s: full-size radii (unlike ITAttributes).
+/// `llGRYamabukiMapPorygonHitParties` and `...FushigibanaHitParties`
+/// (file 264): both `ITMonsterEvent`s each, `[timer, angle, damage, size,
+/// knockback_scale, knockback_weight, knockback_base, element, can_setoff,
+/// shield_damage]` (`TableId::MonsterEvents`; `fgm_id` in
+/// [`crate::item_sounds::monster_event`]).
+static MONSTER_EVENTS: ssb_tables::Table<[[[i32; 10]; 2]; 2]> =
+    ssb_tables::Table::new(ssb_tables::TableId::MonsterEvents);
+
+/// `itPorygonCommonUpdateMonsterEvent` and
+/// `itFushigibanaCommonUpdateMonsterEvent` (`itporygon.c:42-78`,
+/// `itfushigibana.c:77-113`): the two `ITMonsterEvent`s, full-size radii
+/// (unlike ITAttributes).
 fn monster_event(item: &mut Item, k: Kind) {
-    let timer = if item.event_id == 0 { 0 } else { 8 };
-    if item.multi == timer {
-        let first = item.event_id == 0;
+    let (table, sounds) = match k {
+        Kind::Porygon => (0, *crate::item_sounds::monster_event::PORYGON_HIT_PARTIES),
+        Kind::Venusaur => (
+            1,
+            *crate::item_sounds::monster_event::FUSHIGIBANA_HIT_PARTIES,
+        ),
+        _ => unreachable!(),
+    };
+    let id = usize::from(item.event_id).min(1);
+    let [timer, angle, damage, size, kb_scale, kb_weight, kb_base, element, can_setoff, shield_damage] =
+        MONSTER_EVENTS[table][id];
+    if i32::from(item.multi) == timer {
         let a = &mut item.attack;
-        a.size = 300.0;
-        a.element = Element::Normal;
-        a.can_setoff = false;
-        a.shield_damage = 0;
-        a.fgm_id = match k {
-            Kind::Porygon => *crate::item_sounds::monster_event::PORYGON_HIT_PARTIES,
-            _ => *crate::item_sounds::monster_event::FUSHIGIBANA_HIT_PARTIES,
-        }[usize::from(!first)];
-        (a.angle, a.damage, a.kb_scale, a.kb_weight, a.kb_base) = match (k, first) {
-            (Kind::Porygon, true) => (40, 18, 40, 0, 70),
-            (Kind::Porygon, false) => (40, 8, 70, 0, 40),
-            (Kind::Venusaur, true) => (40, 20, 100, 90, 0),
-            (Kind::Venusaur, false) => (361, 8, 70, 0, 30),
-            _ => unreachable!(),
-        };
+        a.angle = angle;
+        a.damage = damage;
+        a.size = size as f32;
+        a.kb_scale = kb_scale;
+        a.kb_weight = kb_weight;
+        a.kb_base = kb_base;
+        a.element = Element::from_raw(element as u32);
+        a.can_setoff = can_setoff != 0;
+        a.shield_damage = shield_damage;
+        a.fgm_id = sounds[id];
+        // `event_id++`, back to 1 at 2.
         item.event_id = 1;
     }
     item.multi = item.multi.wrapping_add(1);
 }
 
+/// `itMarumineExplodeUpdateAttackEvent` (`itmarumine.c:96-121`):
+/// `llGRYamabukiMapMarumineAttackEvents`.
 fn explode_event(item: &mut Item) {
-    let (timer, damage, size) = [
-        (0, 30, 700.0),
-        (2, 30, 350.0),
-        (4, 20, 300.0),
-        (6, 10, 200.0),
-    ][item.event_id as usize];
+    let (timer, angle, damage, size) =
+        super::attack_events::MARUMINE[usize::from(item.event_id).min(3)];
     if item.multi == timer {
-        item.attack.angle = 361;
+        item.attack.angle = angle;
         item.attack.damage = damage;
         item.attack.size = size;
         item.attack.can_reflect = false;
@@ -452,7 +466,31 @@ mod tests {
         }
     }
 
+    /// The event tables against `src/relocData/264_GRYamabukiMap.c`'s
+    /// initialisers: the fields the behaviour tests below do not reach.
     #[test]
+    #[cfg_attr(ssb64_stub_tables, ignore = "needs the ROM-generated tables")]
+    fn event_tables_match_the_reloc_data_initialisers() {
+        // `[timer, angle, element, can_setoff, shield_damage]` per event.
+        let pick = |e: [i32; 10]| [e[0], e[1], e[7], e[8], e[9]];
+        assert_eq!(
+            MONSTER_EVENTS[0].map(pick),
+            [[0, 40, 0, 0, 0], [8, 40, 0, 0, 0]]
+        );
+        assert_eq!(
+            MONSTER_EVENTS[1].map(pick),
+            [[0, 40, 0, 0, 0], [8, 361, 0, 0, 0]]
+        );
+        let marumine = *super::super::attack_events::MARUMINE;
+        assert_eq!(
+            marumine.map(|e| (e.0, e.1, e.2)),
+            [(0, 361, 30), (2, 361, 30), (4, 361, 20), (6, 361, 10)]
+        );
+        assert_eq!(marumine[3].3, 200.0);
+    }
+
+    #[test]
+    #[cfg_attr(ssb64_stub_tables, ignore = "needs the ROM-generated tables")]
     fn porygon_and_venusaur_replace_the_entire_authored_hit_event() {
         for (k, first, second) in [
             (Kind::Porygon, (18, 40, 0, 70), (8, 70, 0, 40)),
@@ -485,6 +523,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(ssb64_stub_tables, ignore = "needs the ROM-generated tables")]
     fn electrode_explosion_stays_hidden_and_closes_after_six_updates() {
         let mut pool = ItemPool::default();
         pool.make_item(StageItem::Monster(1), Vec3::ZERO).unwrap();

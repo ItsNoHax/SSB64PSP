@@ -302,6 +302,7 @@ fn with_stocks(mut b: Battle, stocks: [i8; 4]) -> Battle {
 #[test]
 fn a_steal_takes_a_teammates_stock_and_marks_the_thief() {
     let mut b = teams([-1, 0, 2, 3]);
+    assert!(b.has_steal_target(0), "START is a steal, not a pause");
     assert_eq!(b.steal_stock(0), Some(2));
     assert_eq!(b.players[2].stock_count, 1);
     assert_eq!(b.players[0].stock_count, -2);
@@ -314,6 +315,7 @@ fn a_steal_takes_a_teammates_stock_and_marks_the_thief() {
 #[test]
 fn no_teammate_with_a_stock_to_spare_means_no_steal() {
     let mut b = teams([-1, 2, 0, 2]);
+    assert!(!b.has_steal_target(0), "START pauses");
     assert_eq!(b.steal_stock(0), None);
     assert_eq!(b.players[0].stock_count, -1);
 }

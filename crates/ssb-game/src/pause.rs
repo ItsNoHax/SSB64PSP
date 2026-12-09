@@ -85,6 +85,45 @@ pub fn kind_for(pos: Vec3, camera: Bounds) -> PauseKind {
     }
 }
 
+/// `ftCommonSleepCheckIgnorePauseMenu` (`ftcommonsleep.c:12-48`): in a
+/// team stock battle, a sleeping player with no steal pending and a
+/// teammate to steal from takes START as a steal, not a pause.
+pub fn sleep_ignores_pause(battle: &Battle, f: &crate::fighter::Fighter) -> bool {
+    f.dead.stock_rule
+        && f.dead.team_battle
+        && f.status.status == crate::status::Status::Sleep
+        && f.dead.stock_steal_wait == 0
+        && battle.has_steal_target(f.port)
+}
+
+/// `ifCommonBattleGoUpdateInterface`'s START by a present player
+/// (`ifcommon.c:2909-2966`): `None` when a sleeping player's START is a
+/// steal ([`sleep_ignores_pause`], `continue`); [`PauseKind::PlayerNA`]
+/// (`sIFCommonBattlePauseKindInterface = 0`, no zoom) while
+/// `is_menu_ignore` (dead, asleep, reborn); else the bonus map zoom, or
+/// [`kind_for`].
+///
+/// PSP: one local pad, the local player's. C also pauses, as PlayerNA, on
+/// START from a port with `pkind == Not` and from Race to the Finish's COM
+/// (`ifcommon.c:2963`); neither has a pad here.
+pub fn go_start_kind(
+    sleep_ignores: bool,
+    is_menu_ignore: bool,
+    is_bonus: bool,
+    pos: Vec3,
+    camera: Bounds,
+) -> Option<PauseKind> {
+    if sleep_ignores {
+        None
+    } else if is_menu_ignore {
+        Some(PauseKind::PlayerNA)
+    } else if is_bonus {
+        Some(PauseKind::Bonus)
+    } else {
+        Some(kind_for(pos, camera))
+    }
+}
+
 /// `gmCameraSetStatusPlayerZoom(fighter, 0, 0, closeup_camera_zoom, 0.1, 29)`.
 pub const ZOOM_PAN_SCALE: f32 = 0.1;
 pub const ZOOM_FOV: f32 = 29.0;
@@ -173,6 +212,35 @@ mod tests {
         let k = kind_for(Vec3::new(5000.0, 0.0, 0.0), bounds());
         assert_eq!(k, PauseKind::PlayerNA);
         assert_eq!(decals(k).len(), 10);
+    }
+
+    #[test]
+    fn start_while_menu_ignored_pauses_without_the_zoom() {
+        let (inb, out) = (Vec3::new(100.0, 0.0, 0.0), Vec3::new(5000.0, 0.0, 0.0));
+        // `ifcommon.c:2919-2922`: a sleeping player's steal; no pause.
+        assert_eq!(go_start_kind(true, true, false, inb, bounds()), None);
+        // `:2923`, `:2963`: dead or reborn still pauses, as PlayerNA, ahead
+        // of the bonus map zoom.
+        assert_eq!(
+            go_start_kind(false, true, false, inb, bounds()),
+            Some(PauseKind::PlayerNA)
+        );
+        assert_eq!(
+            go_start_kind(false, true, true, inb, bounds()),
+            Some(PauseKind::PlayerNA)
+        );
+        assert_eq!(
+            go_start_kind(false, false, true, out, bounds()),
+            Some(PauseKind::Bonus)
+        );
+        assert_eq!(
+            go_start_kind(false, false, false, inb, bounds()),
+            Some(PauseKind::Default)
+        );
+        assert_eq!(
+            go_start_kind(false, false, false, out, bounds()),
+            Some(PauseKind::PlayerNA)
+        );
     }
 
     #[test]

@@ -493,7 +493,7 @@ pub const IDS: &[TableDesc] = &[
     TableDesc {
         name: "ItemAttackEvents",
         kind: Kind::I32,
-        len: Len::Exact(8 * 4 * 4),
+        len: Len::Exact(crate::item_attributes::ATTACK_EVENTS.len() * crate::item_attributes::ATTACK_EVENT_COUNT * 4),
         doc: "`item_attributes::ATTACK_EVENTS`' four `ITAttackEvent`s each: `timer, angle, damage, size`.",
         read: crate::item_attributes::attack_events_bytes,
     },
@@ -524,6 +524,17 @@ pub const IDS: &[TableDesc] = &[
         len: Len::Exact(2 * 2),
         doc: "`ITMonsterEvent::fgm_id` of both events per `item_sounds::MONSTER_EVENTS` table.",
         read: crate::item_sounds::monster_event_sounds_bytes,
+    },
+    TableDesc {
+        name: "MonsterEvents",
+        kind: Kind::I32,
+        len: Len::Exact(
+            crate::item_sounds::MONSTER_EVENTS.len()
+                * crate::item_attributes::MONSTER_EVENT_COUNT
+                * crate::item_attributes::MONSTER_EVENT_WORDS,
+        ),
+        doc: "Both `ITMonsterEvent`s per `item_sounds::MONSTER_EVENTS` table, `item_attributes::MONSTER_EVENT_WORDS` fields each (`fgm_id` in `MonsterEventSounds`).",
+        read: crate::item_attributes::monster_events_bytes,
     },
     TableDesc {
         name: "WeaponAttributes",
@@ -906,7 +917,8 @@ const _: () = {
     assert!(e::NAME_AND_JOB.1 == 56 && e::TEXT_BOX.1 == 74);
     assert!(o::SCENES.len() == 8);
     use crate::{battle_data as b, item_attributes as ia, item_sounds as is};
-    assert!(ia::ATTACK_EVENTS.len() == 8 && ia::ATTACK_EVENT_COUNT == 4);
+    assert!(ia::ATTACK_EVENTS.len() == 9 && ia::ATTACK_EVENT_COUNT == 4);
+    assert!(ia::MONSTER_EVENT_COUNT == 2 && ia::MONSTER_EVENT_WORDS == 10);
     assert!(ia::CONTAINER_VELOCITIES_Y.2 == 20 && ia::LINK_BOMB_BLOAT_SCALES.2 == 6);
     assert!(is::MONSTER_EVENTS.len() == 2);
     assert!(crate::throw_descs::DESCS.len() == 40 && crate::throw_descs::SPECIAL_COLLS.len() == 3);

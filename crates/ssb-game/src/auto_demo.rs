@@ -210,10 +210,13 @@ impl AutoDemo {
     }
 
     /// `scAutoDemoFuncRun`: `tapped` is A, B or START on any controller.
+    /// `scAutoDemoDetectExit` sets Title first; an Exit step on the same
+    /// frame (`scAutoDemoExit`, `scautodemo.c:384-393`) overwrites it with
+    /// Startup.
     pub fn tick(&mut self, tapped: bool, world: &mut dyn World) -> Option<Scene> {
         let exit = tapped.then_some(Scene::Title);
         let load = self.update_focus(world);
-        exit.or(load)
+        load.or(exit)
     }
 
     /// `scAutoDemoUpdateFocus`.
@@ -390,6 +393,14 @@ mod tests {
             }
         };
         assert_eq!((exit, frame), (Scene::Startup, 1480));
+        // A tap on the Exit step's frame: `scAutoDemoExit` runs after
+        // `scAutoDemoDetectExit` and wins.
+        let (mut d, _) = AutoDemo::new(&mut w);
+        for _ in 1..1480 {
+            assert_eq!(d.tick(false, &mut w), None);
+        }
+        assert_eq!(d.tick(true, &mut w), Some(Scene::Startup));
+        assert_eq!(d.tick(true, &mut w), Some(Scene::Title));
     }
 
     #[cfg_attr(ssb64_stub_tables, ignore = "needs the ROM-generated tables")]

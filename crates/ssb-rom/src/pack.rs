@@ -541,7 +541,12 @@ pub const MAGIC: u32 = 0x5342_5350;
 // its scripts reach, jumps rebased, with its roots and pre-resolved
 // `mobj_script` restarts (`MatAnimWindowHeader`); `MatAnimDesc::script`
 // names the window.
-pub const VERSION: u32 = 149;
+// 150 adds the Saffron Pokémon event tables to `TABLES`: Electrode's
+// `llGRYamabukiMapMarumineAttackEvents` as a ninth `ItemAttackEvents` row
+// and `MonsterEvents` (Porygon's and Venusaur's `ll*HitParties`;
+// `ssb_tablegen::item_attributes`). Everything outside the section is
+// unchanged.
+pub const VERSION: u32 = 150;
 
 /// FNV-1a over a texture's source tile bytes: the identity
 /// [`TextureDesc::source_digest`] records (RE-336).
