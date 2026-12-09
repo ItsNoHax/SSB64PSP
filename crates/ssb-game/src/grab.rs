@@ -4157,7 +4157,7 @@ mod tests {
     fn grab_after_shield_hit_keeps_shield_catch_damage_reduction() {
         let mut mario = grounded(FighterKind::Mario, 0, 0.0);
         let mut dummy = grounded(FighterKind::Mario, 1, 150.0);
-        status::set_guard_on(&mut mario);
+        status::set_guard_on(&mut mario, 0);
         status::set_guard_set_off(&mut mario, 1.0, 1.0);
         status::set_guard(&mut mario);
         press(&mut mario, N64Buttons::A | N64Buttons::Z, 0);

@@ -2536,7 +2536,7 @@ mod update_damage_tests {
         for fkind in [FighterKind::Mario, FighterKind::Yoshi] {
             let mut f = Fighter::new(fkind, 0, 3);
             f.pos = Vec3::new(120.0, 40.0, 7.0);
-            status::set_guard_on(&mut f);
+            status::set_guard_on(&mut f, 0);
             f.effects.clear();
             f.guard.shield_player = Some(1);
             f.hits.shield_damage = 60;

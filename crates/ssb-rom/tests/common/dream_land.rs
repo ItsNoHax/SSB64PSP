@@ -120,6 +120,7 @@ pub fn training_fighter_at(
     };
     f.jostle_width = d.jostle_width;
     f.jostle_x = d.jostle_x;
+    f.attack1_followup_frames = d.attack1_followup_frames;
     f.pos = ssb_engine::math::Vec3::new(f32::from(spawn.x), f32::from(spawn.y), 0.0);
     f.facing = ssb_game::fighter::Facing::at_spawn_x(f.pos.x);
     f.topn_lr = f.facing.sign();

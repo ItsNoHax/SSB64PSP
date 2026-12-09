@@ -604,7 +604,8 @@ fn guard_slide_and_escape_buffers_select_the_source_throw_statuses() {
     pull_bomb(&mut pool, &mut link);
     status::set_dash(&mut link);
     link.status.set_time(7.0);
-    status::set_guard_on(&mut link);
+    // `ftCommonDashProcInterrupt`'s `20.0F - anim_frame`.
+    status::set_guard_on(&mut link, 13);
     assert_eq!(link.guard.slide_tics, 13);
     assert!(!crate::item_throw::check_guard(&mut link));
     assert_eq!(link.guard.slide_tics, 12);
@@ -622,7 +623,7 @@ fn guard_slide_and_escape_buffers_select_the_source_throw_statuses() {
         AnyStatus::Common(Status::LightThrowDash)
     );
     status::set_run(&mut link);
-    status::set_guard_on(&mut link);
+    status::set_guard_on(&mut link, 4);
     assert_eq!(link.guard.slide_tics, 4);
 
     link.set_input(

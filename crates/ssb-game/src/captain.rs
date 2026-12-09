@@ -342,12 +342,14 @@ fn dive_throw(f: &mut Fighter) {
 /// `ftCaptainSpecialLwProcHit`: each of the first six contact callbacks halves
 /// the air velocity multiplier. The source scales `vel_air` even on ground,
 /// after the transfer: the grounded step slows ([`ground_step_scale`]) while
-/// `vel_ground` itself is unaffected.
+/// `vel_ground` itself is unaffected. Only `ftCaptainSpecialLwSetStatus`
+/// installs it (`ftcaptainspeciallw.c:242-243`): `SpecialLwAir`
+/// (`ftCaptainSpecialLwAirSetStatus`, `:210-222`) runs `ftMainSetStatus`,
+/// which clears `proc_hit`/`proc_shield` (`ftmain.c:4811-4812`), and sets
+/// neither back.
 pub fn on_kick_hit(f: &mut Fighter) {
-    if matches!(
-        f.status.status,
-        AnyStatus::Captain(CaptainStatus::SpecialLw | CaptainStatus::SpecialLwAir)
-    ) && f.captain.kick_hit_count < 6
+    if f.status.status == AnyStatus::Captain(CaptainStatus::SpecialLw)
+        && f.captain.kick_hit_count < 6
     {
         f.captain.kick_hit_count += 1;
         f.captain.kick_scale /= 2.0;
@@ -1041,6 +1043,21 @@ mod tests {
         crate::combat::proc_params(&mut f);
         assert_eq!(f.captain.kick_hit_count, 1);
         assert_eq!(f.captain.kick_scale, scale / 2.0);
+    }
+
+    /// `ftCaptainSpecialLwAirSetStatus` leaves `proc_hit` cleared: a kick
+    /// that ran off the edge keeps its multiplier through later contacts.
+    #[test]
+    fn a_kick_off_the_edge_no_longer_halves_on_hit() {
+        let mut f = captain();
+        set_special_lw(&mut f);
+        on_kick_hit(&mut f);
+        assert_eq!(f.captain.kick_hit_count, 1);
+        let scale = f.captain.kick_scale;
+        f.status.status = AnyStatus::Captain(CaptainStatus::SpecialLwAir);
+        on_kick_hit(&mut f);
+        assert_eq!(f.captain.kick_hit_count, 1);
+        assert_eq!(f.captain.kick_scale, scale);
     }
 
     #[test]

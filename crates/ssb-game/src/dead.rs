@@ -781,6 +781,7 @@ fn reinit(f: &mut Fighter, pos: Vec3, facing: Facing) {
     // The attributes' jostle box (RE-468: a respawned Luigi pushed no one).
     fresh.jostle_width = f.jostle_width;
     fresh.jostle_x = f.jostle_x;
+    fresh.attack1_followup_frames = f.attack1_followup_frames;
     fresh.costume = f.costume;
     // `ftManagerInitFighter` leaves the part status and the detail alone.
     fresh.model_parts = f.model_parts;

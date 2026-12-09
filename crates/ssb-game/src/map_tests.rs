@@ -1273,9 +1273,14 @@ fn a_steep_tumble_landing_knocks_down_or_techs() {
     f.pos.y = 30.0;
     f.physics.vel_knockback = Vec3::new(10.0, -60.0, 0.0);
     f.hitstun = 30;
+    f.mario_special_lw.rise_exhausted = true;
+    // No Z tap yet (`ftManagerInitFighter` starts the count at 0).
+    f.tics_since_last_z = crate::status::ZTRIGLAST_TICS_MAX;
     let mut tech = f.clone();
     f.tick_map(|| [floor]);
     assert_eq!(f.status.status, AnyStatus::Common(Status::DownBounceU));
+    // `mpCommonProcFighterDamage`'s landing (`mpcommon.c:802`).
+    assert!(!f.mario_special_lw.rise_exhausted);
     assert!(f.is_grounded());
     assert_eq!(f.pos.y, 0.0);
     tech.tics_since_last_z = 5;
@@ -1326,8 +1331,11 @@ fn damage_fall_catches_a_ledge() {
     );
     f.pos = Vec3::new(-150.0, -40.0, 0.0);
     f.cliff_reach = Vec2::new(100.0, 50.0);
+    f.mario_special_lw.rise_exhausted = true;
     f.tick_map(|| [floor]);
     assert_eq!(f.status.status, AnyStatus::Common(Status::CliffCatch));
+    // `mpcommon.c:570`: the catch runs `mpCommonSetFighterLandingParams`.
+    assert!(!f.mario_special_lw.rise_exhausted);
 }
 
 #[test]

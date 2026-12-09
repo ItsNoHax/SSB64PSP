@@ -516,7 +516,7 @@ fn real_consumable_star_and_mew_callbacks_reach_campaign_once() {
 fn shield_break_records_human_hit_owner_with_no_damage_percent() {
     let (mut s, _) = session(Stage::Link);
     let mut victim = fighter(&mut s, 1);
-    status::set_guard_on(&mut victim);
+    status::set_guard_on(&mut victim, 0);
     victim.guard.shield_player = Some(0);
     victim.hits.shield_damage = 60;
     victim.hits.shield_damage_total = 60;

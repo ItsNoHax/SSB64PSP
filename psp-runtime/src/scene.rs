@@ -1293,6 +1293,7 @@ impl FighterScene {
             camera_zoom_frame = d.camera_zoom;
             fighter.jostle_width = d.jostle_width;
             fighter.jostle_x = d.jostle_x;
+            fighter.attack1_followup_frames = d.attack1_followup_frames;
             shadow_size = d.shadow_size;
         }
 

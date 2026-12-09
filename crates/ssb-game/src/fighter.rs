@@ -633,6 +633,11 @@ pub struct Fighter {
     /// its forward offset for [`jostle`].
     pub jostle_width: f32,
     pub jostle_x: f32,
+    /// `attr->attack1_followup_frames`: the jab window
+    /// `ftCommonAttack11SetStatus` opens (`ftcommonattack1.c:147`). The scene
+    /// loader copies it from the pack's `FighterDesc`; without a pack it is
+    /// `FTCOMMON_ATTACK1_FOLLOWUP_FRAMES_DEFAULT`.
+    pub attack1_followup_frames: f32,
     /// The sign of TopN's yaw, which `ftMainSetStatus` sets from `lr`
     /// (`rotate.y = lr * 90°`). A status that turns the fighter partway
     /// (a roll) keeps moving the way the model faces until the next status
@@ -858,10 +863,12 @@ impl Fighter {
             hits: crate::combat::FrameHits::default(),
             jostle_width: 0.0,
             jostle_x: 0.0,
+            attack1_followup_frames: crate::status::ATTACK1_FOLLOWUP_FRAMES_DEFAULT,
             topn_lr: 1.0,
             tap_carry: N64Buttons(0),
             release_carry: N64Buttons(0),
-            tics_since_last_z: crate::status::ZTRIGLAST_TICS_MAX,
+            // `ftManagerInitFighter` (`ftmanager.c:459`), at entry and rebirth.
+            tics_since_last_z: 0,
             damage_mul: 1.0,
             damage_e_status: None,
             reaction: crate::reaction::ReactionState::default(),
@@ -1068,17 +1075,21 @@ impl Fighter {
         self.situation = Situation::Ground;
         self.pos.y = floor_y;
         self.physics.jumps_used = 0;
-        // `mpCommonSetFighterGround`'s Samus case.
-        self.samus.charge_recoil = 0;
-        self.landing_public();
-        // `mpCommonSetFighterLandingParams`'s Jigglypuff case.
-        self.purin.pound_count = 0;
+        // Every port caller lands out of a landing sweep, where the original
+        // runs `mpProcessSetLandingFloor` + `mpCommonSetFighterLandingParams`
+        // (`mpcommon.c:534-535`, `:801-802`) before the status's own
+        // `proc_map` calls `mpCommonSetFighterGround`.
+        self.landing_params();
     }
 
-    /// `mpCommonSetFighterLandingParams`'s crowd half, on landing and on a
-    /// ledge catch: a fighter launched hard who lands or grabs near a side
-    /// of the stage makes the crowd gasp.
-    pub(crate) fn landing_public(&mut self) {
+    /// `mpCommonSetFighterLandingParams` @ `mpcommon.c:422`, run on a
+    /// landing ([`Fighter::land`], `mpcommon.c:535` and `:802`) and on a
+    /// ledge catch (`:570`). A fighter launched hard who lands or grabs near
+    /// a side of the stage makes the crowd gasp; then the per-`fkind`
+    /// passive counters restart. Captain Falcon's `falcon_punch_unk` (read
+    /// nowhere) is not modelled; Kirby's copy counters are not touched
+    /// (`ftKirbySpecialNInitPassiveVars` owns them).
+    pub(crate) fn landing_params(&mut self) {
         if self.public_knockback != 0.0 {
             if self.public_knockback >= 100.0 {
                 if let Some(b) = self.dead.bounds {
@@ -1088,6 +1099,17 @@ impl Fighter {
                 }
             }
             self.public_knockback = 0.0;
+        }
+        // The `switch (fp->fkind)`; Samus's `return` and the others' `break`
+        // both end the function.
+        match self.kind.character() {
+            // Mario, Metal Mario, Polygon Mario, Luigi, Polygon Luigi.
+            FighterKind::Mario | FighterKind::Luigi => {
+                self.mario_special_lw.rise_exhausted = false;
+            }
+            FighterKind::Samus => self.samus.charge_recoil = 0,
+            FighterKind::Purin => self.purin.pound_count = 0,
+            _ => {}
         }
     }
 
@@ -2280,6 +2302,9 @@ impl Fighter {
         if let Some(floor) = result.moved.floor {
             self.floor = Some(floor);
             self.ignore_line = None;
+            // `mpCommonProcFighterDamage`'s landing branch
+            // (`mpcommon.c:801-802`): `floor` is set only by a landing.
+            self.landing_params();
         }
         crate::reaction::damage_air_proc_map(self, &result);
         if self.situation == Situation::Air {
@@ -2847,6 +2872,26 @@ impl Fighter {
         }
     }
 
+    /// `ftMarioSpecialHiProcPass` (`ftmariospecialhi.c:99`, Mario and Luigi)
+    /// and `ftSamusSpecialHiProcPass` (`ftsamusspecialhi.c:37`): a falling
+    /// Super Jump Punch or Screw Attack drops through a pass-through floor
+    /// while the stick is below -44. The rising part projects
+    /// (`mpCommonCheckFighterProject`, no pass proc) and stops on it.
+    fn special_hi_drops_through(&self) -> bool {
+        use crate::status::{AnyStatus, MarioStatus, SamusStatus};
+        let falling = match self.status.status {
+            AnyStatus::Mario(MarioStatus::SpecialHi | MarioStatus::SpecialAirHi) => {
+                self.motion_script.flags[1] != 0 && self.physics.vel_air.y < 0.0
+            }
+            AnyStatus::Samus(SamusStatus::SpecialHi | SamusStatus::SpecialAirHi) => {
+                self.physics.vel_air.y < 0.0
+            }
+            _ => false,
+        };
+        // `FTMARIO_SUPERJUMP_STICK_Y_UNK`, `FTSAMUS_SCREWATTACK_PASS_STICK_RANGE_MIN`.
+        falling && self.input.stick_y < -44
+    }
+
     fn air_map_pass<I, F>(&mut self, from: Vec3, want: Vec3, surfaces: &F)
     where
         F: crate::map::SurfaceSet<I>,
@@ -2862,7 +2907,8 @@ impl Fighter {
             || crate::ness::skip_pass(self)
             || self.status.status == crate::status::Status::FallSpecial
                 && self.fall_special.is_allow_pass
-                && self.input.stick_y < -44;
+                && self.input.stick_y < -44
+            || self.special_hi_drops_through();
         let skip_pass = if self.status.status
             == crate::status::AnyStatus::Fox(crate::status::FoxStatus::SpecialAirHi)
         {
@@ -2910,7 +2956,9 @@ impl Fighter {
                 // `ftLinkSpecialAirHiProcMap` runs `proc_damage` before the
                 // catch (`ftlinkspecialhi.c:299`).
                 crate::link::on_damage(self);
-                self.landing_public();
+                // `mpCommonRunFighterSpecialCollisions`' ledge catch
+                // (`mpcommon.c:570`).
+                self.landing_params();
                 crate::status::set_cliff_catch(self, line, corner);
                 return;
             }
@@ -2968,6 +3016,10 @@ impl Fighter {
                 }
                 if crate::item_use::on_landing(self) {
                     self.pos.y = moved.pos.y;
+                    // The hammer and shoot air `proc_map`s land through
+                    // `mpCommonProcFighterLanding` (`mpcommon.c:535`) but
+                    // switch without `Fighter::land`.
+                    self.landing_params();
                     return;
                 }
                 if crate::status::mario_special_hi_on_landing(self, moved.pos.y) {
@@ -3337,6 +3389,80 @@ mod tests {
         f.tick_timers();
         assert_eq!(f.hitstun, 0);
         assert_eq!(f.physics.vel_knockback, Vec3::new(17.0, 0.0, 0.0));
+    }
+
+    /// `ftMarioSpecialHiProcPass` / `ftSamusSpecialHiProcPass`: a falling Super
+    /// Jump Punch (Mario, Luigi) or Screw Attack drops through a pass floor
+    /// below stick -44 and lands on it at -44; Super Jump Punch before its
+    /// flag 1 projects instead (no pass proc).
+    #[test]
+    fn falling_up_specials_drop_through_pass_floors_below_stick_minus_44() {
+        use crate::status::{AnyStatus, MarioStatus, SamusStatus, StatusTiming};
+        use crate::weapon::{MapSurface, MapSurfaceKind, SurfaceTopology};
+        let floor = MapSurface {
+            motion: None,
+            kind: MapSurfaceKind::Floor,
+            segment: Segment {
+                x1: -100,
+                y1: 0,
+                x2: 100,
+                y2: 0,
+                flags: crate::collision::flags::PASS,
+            },
+            topology: Some(SurfaceTopology {
+                line: 3,
+                point: 0,
+                segments: 1,
+                vertex1: 6,
+                vertex2: 7,
+            }),
+        };
+        let surfaces = || [floor];
+        let make = |kind, s, flag1: u8, stick_y: i8| {
+            let mut f = Fighter::new(kind, 0, 3);
+            f.coll = crate::ground::BodyColl {
+                top: 20.0,
+                center: 10.0,
+                bottom: 0.0,
+                width: 10.0,
+            };
+            crate::status::set_any_status(&mut f, s, 0.0, StatusTiming::unknown());
+            f.situation = Situation::Air;
+            f.pos = Vec3::new(0.0, 10.0, 0.0);
+            f.physics.vel_air = Vec3::new(0.0, -20.0, 0.0);
+            f.motion_script.flags[1] = flag1.into();
+            f.input.stick_y = stick_y;
+            f
+        };
+        for (kind, s) in [
+            (
+                FighterKind::Mario,
+                AnyStatus::Mario(MarioStatus::SpecialAirHi),
+            ),
+            (
+                FighterKind::Luigi,
+                AnyStatus::Mario(MarioStatus::SpecialAirHi),
+            ),
+            (
+                FighterKind::Samus,
+                AnyStatus::Samus(SamusStatus::SpecialAirHi),
+            ),
+        ] {
+            let mut drops = make(kind, s, 1, -45);
+            let from = drops.pos;
+            drops.air_map_pass(from, Vec3::new(0.0, -10.0, 0.0), &surfaces);
+            assert_eq!(drops.pos.y, -10.0, "{kind:?} drops through");
+            let mut lands = make(kind, s, 1, -44);
+            lands.air_map_pass(from, Vec3::new(0.0, -10.0, 0.0), &surfaces);
+            assert_eq!(lands.pos.y, 0.0, "{kind:?} lands");
+        }
+        let early = make(
+            FighterKind::Mario,
+            AnyStatus::Mario(MarioStatus::SpecialAirHi),
+            0,
+            -80,
+        );
+        assert!(!early.special_hi_drops_through());
     }
 
     #[test]

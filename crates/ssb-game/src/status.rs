@@ -2324,16 +2324,11 @@ fn guard_timing(f: &Fighter, status: Status) -> StatusTiming {
     }
 }
 
-/// `ftCommonGuardOnSetStatus` @ `ftcommonguard1.c:415`. `slide_tics` (a
-/// shield out of a dash or run) is only read by item throws.
-pub fn set_guard_on(f: &mut Fighter) {
-    let slide_tics = if f.status.status == Status::Dash {
-        (20.0 - f.status.anim_frame) as i32
-    } else if f.status.status == Status::Run {
-        4
-    } else {
-        0
-    };
+/// `ftCommonGuardOnSetStatus` @ `ftcommonguard1.c:415`. The caller passes
+/// `slide_tics` (only item throws read it): `0` from
+/// [`check_guard_on`], the dash's `20 - anim_frame` or the run's `4` from
+/// [`check_guard_on_dash_run`].
+pub fn set_guard_on(f: &mut Fighter, slide_tics: i32) {
     let t = guard_timing(f, Status::GuardOn);
     set_status(f, Status::GuardOn, 0.0, t);
     play_anim_events(f);
@@ -2357,8 +2352,16 @@ pub fn set_guard_on(f: &mut Fighter) {
 /// exactly where `ftCommonGroundCheckInterrupt` (`fighter.h`) puts it: right
 /// after `Attack1`, before every other ground check.
 pub fn check_guard_on(f: &mut Fighter) -> bool {
+    check_guard_on_dash_run(f, 0)
+}
+
+/// `ftCommonGuardOnCheckInterruptDashRun` @ `ftcommonguard1.c:466` (and
+/// `ftCommonGuardOnCheckInterruptSuccess`): the dash's early branch passes
+/// `20.0F - anim_frame` (`ftcommondash.c:61`), the run `4`
+/// (`ftcommonrun.c:17`).
+pub fn check_guard_on_dash_run(f: &mut Fighter, slide_tics: i32) -> bool {
     if f.input.buttons.contains(ssb_engine::input::N64Buttons::Z) && f.guard.shield_health > 0.0 {
-        set_guard_on(f);
+        set_guard_on(f, slide_tics);
         return true;
     }
     false
@@ -2682,8 +2685,10 @@ pub struct FoxReflectorEffect {
 
 /// `ftMarioSpecialLwStatusVars` plus the persistent tornado-rise expenditure.
 /// Flag 3 gates B-tap rises; flag 1 starts reducing the horizontal clamp at
-/// the finisher; flag 2 permanently spends the aerial rise until the fighter
-/// is reset, just as `passive_vars.mario.is_expend_tornado` does.
+/// the finisher; flag 2 in the air spends the aerial rise
+/// (`passive_vars.mario.is_expend_tornado`, `ftmariospeciallw.c:41`) until
+/// the next landing or ledge catch clears it
+/// (`mpCommonSetFighterLandingParams`, `mpcommon.c:442-457`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MarioSpecialLwState {
     pub friction: f32,
@@ -3071,7 +3076,7 @@ pub fn fox_fire_fox_floor_contact(f: &mut Fighter, normal: Vec2, floor_y: f32) -
         // only: `ftFoxSpecialAirHiBoundSetStatus` keeps `ga` airborne, with
         // its velocity and jumps (`ftfoxspecialhi.c:459`).
         f.pos.y = floor_y;
-        f.landing_public();
+        f.landing_params();
         set_any_status(
             f,
             AnyStatus::Fox(FoxStatus::SpecialAirHiBound),
@@ -3932,8 +3937,8 @@ pub fn mario_special_hi_on_landing(f: &mut Fighter, floor_y: f32) -> bool {
 // ---------------------------------------------------------------------------
 
 /// `FTCOMMON_ATTACK1_FOLLOWUP_FRAMES_DEFAULT` — `ft/ftcommon.h`. `Attack12`
-/// uses it for every fighter; `Attack11` reads the fighter's own attribute
-/// (`attack11_followup_frames`).
+/// reloads it for the fighters [`set_attack12`] lists; `Attack11` reads the
+/// fighter's own attribute (`Fighter::attack1_followup_frames`).
 pub const ATTACK1_FOLLOWUP_FRAMES_DEFAULT: f32 = 24.0;
 
 /// `FTStruct::attack1_followup_frames`/`status_vars.common.attack1.is_goto_followup`.
@@ -4407,7 +4412,9 @@ pub fn set_any_status_preserve(
             f.situation = Situation::Ground;
             f.physics.vel_ground.x = f.physics.vel_air.x;
             f.physics.is_fastfall = false;
-            f.samus.charge_recoil = 0;
+            // No `charge_recoil` reset: `mpCommonSetFighterGround`
+            // (`mpcommon.c:882`) has none; landings and ledge catches clear
+            // it (`Fighter::landing_params`).
         }
         _ => {}
     }
@@ -5304,29 +5311,21 @@ pub fn set_attack11(f: &mut Fighter) {
     play_anim_events(f);
     f.motion_script.flags[1] = 0;
     f.attack1 = Attack1State {
-        followup_frames: attack11_followup_frames(f.kind),
+        // `fp->attack1_followup_frames = attr->attack1_followup_frames`
+        // (`ftcommonattack1.c:147`): the pack's `FTAttributes` value.
+        followup_frames: f.attack1_followup_frames,
         is_goto_followup: false,
         status_id: Some(Status::Attack11.into()),
         ..Attack1State::default()
     };
 }
 
-/// `FTAttributes::attack1_followup_frames`, which `ftCommonAttack11SetStatus`
-/// loads (`<Fighter>Main.c`). `Attack12` always uses
-/// [`ATTACK1_FOLLOWUP_FRAMES_DEFAULT`].
-fn attack11_followup_frames(kind: crate::fighter::FighterKind) -> f32 {
-    use crate::fighter::FighterKind;
-    match kind.character() {
-        FighterKind::Fox | FighterKind::Samus => 30.0,
-        FighterKind::Donkey => 28.0,
-        _ => ATTACK1_FOLLOWUP_FRAMES_DEFAULT,
-    }
-}
-
 /// `ftCommonAttack12SetStatus` @ `ftcommonattack1.c:152`, reduced to the
-/// no-item case (`attack1_followup_frames` is the same default for every
-/// fighter this batch covers, so the original's per-`fkind` `switch` that
-/// all resolves to the same constant is not reproduced as one).
+/// no-item case. Its `fkind` switch (`:167-194`) reloads
+/// `attack1_followup_frames` with [`ATTACK1_FOLLOWUP_FRAMES_DEFAULT`] only
+/// for Mario, Metal Mario, Luigi, Captain Falcon, Link, Ness and their
+/// Polygons; everyone else keeps the `0.0` that `ftMainSetStatus` wrote
+/// (`ftmain.c:4540-4542`), so their jab has no `Attack12` followup window.
 pub fn set_attack12(f: &mut Fighter) {
     if crate::item_throw::check_get(f) {
         return;
@@ -5340,8 +5339,18 @@ pub fn set_attack12(f: &mut Fighter) {
     f.motion_script.flags[1] = 0;
     let rapid_input_count = f.attack1.rapid_input_count;
     let rapid_requested = f.attack1.rapid_requested;
+    use crate::fighter::FighterKind;
+    let followup_frames = match f.kind.character() {
+        FighterKind::Mario
+        | FighterKind::Luigi
+        | FighterKind::Captain
+        | FighterKind::Link
+        | FighterKind::Ness => ATTACK1_FOLLOWUP_FRAMES_DEFAULT,
+        // `set_status` has already zeroed it, as `ftMainSetStatus` does.
+        _ => f.attack1.followup_frames,
+    };
     f.attack1 = Attack1State {
-        followup_frames: ATTACK1_FOLLOWUP_FRAMES_DEFAULT,
+        followup_frames,
         is_goto_followup: false,
         rapid_input_count,
         rapid_requested,
@@ -5633,6 +5642,9 @@ pub fn set_dtilt(f: &mut Fighter) {
 /// another airborne status is a no-op for [`set_status`]'s own ground/air
 /// transfer, which is the only thing that ever touches `is_fastfall`.
 pub fn set_air_attack(f: &mut Fighter, status: Status) {
+    // `fp->motion_vars.flags.flag1 = 0` (`ftcommonattackair.c:189`): the
+    // smooth-landing flag of an earlier aerial does not carry over.
+    f.motion_script.flags[1] = 0;
     let len = attack_length(f, status);
     // `ftCommonAttackAirCheckInterruptCommon`: `FTSTATUS_PRESERVE_FASTFALL`.
     set_any_status_preserve(
@@ -5646,6 +5658,9 @@ pub fn set_air_attack(f: &mut Fighter, status: Status) {
     play_anim_events(f);
     f.link.dair_rehit_timer = 0;
     f.link.dair_cleared = false;
+    // `fp->tics_since_last_z = FTINPUT_ZTRIGLAST_TICS_MAX`
+    // (`ftcommonattackair.c:202`): only a Z tap during the aerial L-cancels.
+    f.tics_since_last_z = ZTRIGLAST_TICS_MAX;
 }
 
 /// `ftCommonAttackS4SetStatus` @ `ftcommonattacks4.c:70`. The three-angle
@@ -6022,7 +6037,10 @@ pub fn check_attack1(f: &mut Fighter) -> bool {
         if f.attack1.followup_frames != 0.0 {
             match f.attack1.status_id {
                 Some(AnyStatus::Common(Status::Attack11)) => {
+                    // Pikachu's `Attack11` again lives inside `set_attack12`.
                     set_attack12(f);
+                    // `fp->attack1_input_count++` (`ftcommonattack1.c:287/297`).
+                    f.attack1.rapid_input_count = f.attack1.rapid_input_count.saturating_add(1);
                     return true;
                 }
                 Some(AnyStatus::Common(Status::Attack12)) => {
@@ -6148,9 +6166,16 @@ fn landing_interrupt(f: &mut Fighter) {
 /// `ftCommonSquatWaitCheckInterruptLanding` @ 0x80143354.
 fn check_squat_wait_landing(f: &mut Fighter) -> bool {
     if f.stick.y as i32 <= SQUAT_STICK_MIN - 2 {
+        // `ftCommonSquatWaitSetStatusNoPass` (`ftcommonsquat.c:195-208`):
+        // the squat vars restart; the plain `SquatWait` setter keeps them.
         set_status(f, Status::SquatWait, 0.0, StatusTiming::unknown());
         f.is_special_interrupt = true;
         f.interface.tag_wait = 120;
+        f.status.squat = SquatVars {
+            is_allow_pass: false,
+            pass_wait: 0,
+            lw4_wait: 0,
+        };
         return true;
     }
     false
@@ -6314,7 +6339,7 @@ pub fn update(f: &mut Fighter) {
             let _ = check_special_n(f)
                 || crate::grab::check_catch_dash_run(f)
                 || check_attack_dash(f)
-                || check_guard_on(f)
+                || check_guard_on_dash_run(f, 4)
                 || check_appeal(f)
                 || check_kneebend_run(f)
                 || check_turn_run(f)
@@ -7243,7 +7268,8 @@ fn update_dash(f: &mut Fighter) {
         if (f.stick.x as f32) * f.facing.sign() < 0.0 && check_dash(f) {
             return;
         }
-        if check_guard_on(f) {
+        // `20.0F - anim_frame` into the `s32` parameter: truncated.
+        if check_guard_on_dash_run(f, (20.0 - frame) as i32) {
             return;
         }
     } else if crate::grab::check_catch_common(f) || check_dash(f) || check_guard_on(f) {
@@ -8821,9 +8847,40 @@ mod tests {
             rapid_input(&mut f);
         }
         assert!(!f.attack1.rapid_requested);
-        assert_eq!(attack11_followup_frames(FighterKind::Link), 24.0);
-        assert_eq!(attack11_followup_frames(FighterKind::Fox), 30.0);
-        assert_eq!(attack11_followup_frames(FighterKind::Donkey), 28.0);
+    }
+
+    /// `ftCommonAttack11SetStatus` loads `attr->attack1_followup_frames`
+    /// (`ftcommonattack1.c:147`); `ftCommonAttack12SetStatus` reloads the
+    /// default only for its listed `fkind`s (`:167-194`), and the rest keep
+    /// the `0.0` `ftMainSetStatus` wrote (`ftmain.c:4540-4542`).
+    #[test]
+    #[cfg_attr(ssb64_stub_tables, ignore = "needs the ROM-generated tables")]
+    fn jab_followup_window_is_the_attribute_then_the_fkind_switch() {
+        for (kind, reloads) in [
+            (FighterKind::Fox, false),
+            (FighterKind::Donkey, false),
+            (FighterKind::Samus, false),
+            (FighterKind::PolyFox, false),
+            (FighterKind::Link, true),
+            (FighterKind::MetalMario, true),
+            (FighterKind::PolyLuigi, true),
+            (FighterKind::Captain, true),
+            (FighterKind::Ness, true),
+        ] {
+            let mut f = Fighter::new(kind, 0, 3);
+            f.situation = Situation::Ground;
+            f.attack1_followup_frames = 31.0;
+            set_attack11(&mut f);
+            assert_eq!(f.attack1.followup_frames, 31.0, "{kind:?}");
+            set_attack12(&mut f);
+            assert_eq!(f.status.status, Status::Attack12, "{kind:?}");
+            let want = if reloads {
+                ATTACK1_FOLLOWUP_FRAMES_DEFAULT
+            } else {
+                0.0
+            };
+            assert_eq!(f.attack1.followup_frames, want, "{kind:?}");
+        }
     }
 
     #[test]
@@ -9196,6 +9253,32 @@ mod tests {
         f.set_input(down, false, false);
         update(&mut f);
         assert_eq!(f.status.status, Status::SquatWait);
+    }
+
+    /// `ftCommonSquatWaitCheckInterruptLanding` → `ftCommonSquatWaitSetStatusNoPass`
+    /// (`ftcommonsquat.c:195-217`): crouching out of a landing restarts the
+    /// squat vars instead of keeping an earlier squat's.
+    #[test]
+    fn a_landing_crouch_restarts_the_squat_vars() {
+        let mut f = mario();
+        set_status(&mut f, Status::LandingLight, 0.0, StatusTiming::unknown());
+        f.status.set_time(LANDING_INTERRUPT_BEGIN);
+        f.status.squat = SquatVars {
+            is_allow_pass: true,
+            pass_wait: 3,
+            lw4_wait: 2,
+        };
+        hold_stale(&mut f, 0, -80);
+        landing_interrupt(&mut f);
+        assert_eq!(f.status.status, Status::SquatWait);
+        assert_eq!(
+            f.status.squat,
+            SquatVars {
+                is_allow_pass: false,
+                pass_wait: 0,
+                lw4_wait: 0,
+            }
+        );
     }
 
     #[test]
@@ -9616,6 +9699,31 @@ mod tests {
         f.physics.vel_air.y = -10.0;
         set_landing_or_landing_air(&mut f);
         assert_eq!(f.status.status, Status::Wait);
+    }
+
+    /// `ftCommonAttackAirCheckInterruptCommon` resets `tics_since_last_z`
+    /// (`ftcommonattackair.c:202`): a Z tap before the aerial does not
+    /// L-cancel it.
+    #[test]
+    #[cfg_attr(ssb64_stub_tables, ignore = "needs the ROM-generated tables")]
+    fn a_z_tap_before_the_aerial_does_not_cancel_its_landing_lag() {
+        let mut f = Fighter::new(FighterKind::Mario, 0, 3);
+        f.situation = Situation::Air;
+        f.anim.landing = 10.0;
+        f.tics_since_last_z = 0;
+        f.motion_script.flags[1] = 1;
+        set_air_attack(&mut f, Status::AttackAirF);
+        assert_eq!(f.tics_since_last_z, ZTRIGLAST_TICS_MAX);
+        assert_eq!(
+            f.motion_script.flags[1], 0,
+            "flag1 cleared before the script"
+        );
+        for _ in 0..12 {
+            update(&mut f);
+        }
+        f.physics.vel_air.y = -30.0;
+        set_landing_or_landing_air(&mut f);
+        assert_eq!(f.status.status, Status::LandingAirF);
     }
 
     fn hold_z(f: &mut Fighter, held: bool) {
@@ -10188,6 +10296,44 @@ mod tests {
         assert_eq!(f.mario_special_lw.friction, -2.0);
     }
 
+    /// `mpCommonSetFighterLandingParams` (`mpcommon.c:422-468`): a landing,
+    /// a ledge catch or a tumble landing gives the tornado rise back, and
+    /// restarts Samus's recoil and Jigglypuff's Pound counters. A grounded
+    /// status set without a landing keeps them (`mpCommonSetFighterGround`).
+    #[test]
+    fn landing_params_restart_the_fkind_counters() {
+        for kind in [
+            FighterKind::Mario,
+            FighterKind::MetalMario,
+            FighterKind::Luigi,
+        ] {
+            let mut f = Fighter::new(kind, 0, 3);
+            f.mario_special_lw.rise_exhausted = true;
+            f.land(0.0);
+            assert!(!f.mario_special_lw.rise_exhausted, "{kind:?}");
+            f.mario_special_lw.rise_exhausted = true;
+            f.landing_params();
+            assert!(!f.mario_special_lw.rise_exhausted, "{kind:?}");
+        }
+        let mut samus = Fighter::new(FighterKind::Samus, 0, 3);
+        samus.samus.charge_recoil = 2;
+        samus.landing_params();
+        assert_eq!(samus.samus.charge_recoil, 0);
+        samus.samus.charge_recoil = 2;
+        samus.situation = Situation::Air;
+        set_status(&mut samus, Status::Wait, 0.0, StatusTiming::unknown());
+        assert_eq!(samus.samus.charge_recoil, 2);
+        let mut purin = Fighter::new(FighterKind::Purin, 0, 3);
+        purin.purin.pound_count = 1;
+        purin.landing_params();
+        assert_eq!(purin.purin.pound_count, 0);
+        // Not Mario's: Fox keeps the field it never reads.
+        let mut fox = Fighter::new(FighterKind::Fox, 0, 3);
+        fox.mario_special_lw.rise_exhausted = true;
+        fox.landing_params();
+        assert!(fox.mario_special_lw.rise_exhausted);
+    }
+
     #[test]
     #[cfg_attr(ssb64_stub_tables, ignore = "needs the ROM-generated tables")]
     fn super_jump_steers_before_launch_then_selects_facing_once() {
@@ -10397,11 +10543,52 @@ mod tests {
         assert_eq!(f.guard.shield_rotate_range, 1.0);
     }
 
+    /// The shield's `slide_tics` comes from its caller: `ftCommonDashProcInterrupt`
+    /// passes `20.0F - anim_frame` only in its `anim_frame <= 20` branch
+    /// (`ftcommondash.c:61`) and `0` in the stick-tap and late branches
+    /// (`:40`, `:74`); `ftCommonRunProcInterrupt` passes `4`
+    /// (`ftcommonrun.c:17`).
+    #[test]
+    #[cfg_attr(ssb64_stub_tables, ignore = "needs the ROM-generated tables")]
+    fn a_dash_or_run_shield_takes_its_callers_slide_tics() {
+        let dash = |flag: u32, frame: f32| {
+            let mut f = mario();
+            f.anim.dash = crate::motion::anim_length(f.kind, Status::Dash.into()).unwrap();
+            set_dash_flag(&mut f, flag);
+            f.status.set_time(frame);
+            f.input.buttons = N64Buttons(N64Buttons::Z);
+            update_dash(&mut f);
+            assert_eq!(
+                f.status.status,
+                Status::GuardOn,
+                "flag {flag} frame {frame}"
+            );
+            f.guard.slide_tics
+        };
+        assert_eq!(dash(0, 7.0), 13);
+        assert_eq!(dash(0, 7.5), 12, "truncated into the s32");
+        assert_eq!(dash(1, 4.0), 0, "the stick-tap window passes 0");
+        assert_eq!(dash(0, 21.0), 0, "the late branch passes 0");
+
+        let mut f = mario();
+        set_run(&mut f);
+        f.input.buttons = N64Buttons(N64Buttons::Z);
+        update(&mut f);
+        assert_eq!(f.status.status, Status::GuardOn);
+        assert_eq!(f.guard.slide_tics, 4);
+
+        let mut f = mario();
+        f.input.buttons = N64Buttons(N64Buttons::Z);
+        update(&mut f);
+        assert_eq!(f.status.status, Status::GuardOn);
+        assert_eq!(f.guard.slide_tics, 0);
+    }
+
     #[test]
     fn guard_tilts_with_the_stick_but_a_setoff_keeps_its_angle() {
         let mut f = mario();
         f.input.buttons = N64Buttons(N64Buttons::Z);
-        set_guard_on(&mut f);
+        set_guard_on(&mut f, 0);
         assert_eq!(shield_pose(&f), Some(ShieldPose::ShieldJoint));
         set_guard(&mut f);
         assert_eq!(shield_pose(&f), Some(ShieldPose::AllJoints));
@@ -10427,7 +10614,7 @@ mod tests {
     fn the_shield_angle_drives_the_guard_anim_frame() {
         let mut f = mario();
         f.input.buttons = N64Buttons(N64Buttons::Z);
-        set_guard_on(&mut f);
+        set_guard_on(&mut f, 0);
         set_guard(&mut f);
         hold_stale(&mut f, 80, 29);
         play_anim(&mut f);
@@ -10456,7 +10643,7 @@ mod tests {
     fn a_setoff_counts_its_frames_down_then_drops_the_shield_as_on_the_n64() {
         let mut f = mario();
         f.input.buttons = N64Buttons(N64Buttons::Z);
-        set_guard_on(&mut f);
+        set_guard_on(&mut f, 0);
         set_guard(&mut f);
         let lr = f.facing.sign();
         set_guard_set_off(&mut f, 7.0, lr);

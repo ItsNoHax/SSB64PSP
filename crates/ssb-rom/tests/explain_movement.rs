@@ -212,6 +212,7 @@ fn fighter(
     };
     f.jostle_width = a.jostle_width;
     f.jostle_x = a.jostle_x;
+    f.attack1_followup_frames = a.attack1_followup_frames;
     f.pos = Vec3::new(f32::from(spawn[0]), f32::from(spawn[1]), 0.0);
     f.facing = ssb_game::fighter::Facing::at_spawn_x(f.pos.x);
     let floors = map
