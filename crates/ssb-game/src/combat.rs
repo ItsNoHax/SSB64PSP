@@ -720,8 +720,10 @@ pub fn weapon_attack_clank(
             attack_point(coll.pos_curr, coll.pos_prev, coll.state),
         );
         if coll.damage - 10 < damage {
-            let mut scratch = detect;
-            set_hit_interact(f, coll.group, weapon_id, HitType::Attack(0), &mut scratch);
+            // `ftMainSetHitInteractStats(..., TRUE)` clears
+            // `gFTMainIsAttackDetect` for every live collision of the group
+            // (ftmain.c:2006): the group's later collisions skip the weapon.
+            set_hit_interact(f, coll.group, weapon_id, HitType::Attack(0), &mut detect);
             set_hit_rebound(f, &coll, w.pos_curr.x);
             f.hits.push_set_off(impact, coll.damage);
         }

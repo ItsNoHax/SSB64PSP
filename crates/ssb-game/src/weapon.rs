@@ -1152,6 +1152,10 @@ pub struct YoshiEgg {
     /// `weapon_vars.egg_throw.is_spin`: the throw's velocity is set.
     pub is_spin: bool,
     pub exploded: bool,
+    /// The explosion is `wpYoshiEggExpireInitVars`'s (the flight timed
+    /// out): it clears `can_shield` and keeps `can_hop`, where
+    /// `wpYoshiEggHitInitVars` clears `can_hop` and keeps `can_shield`.
+    pub expired: bool,
     pub throw_force: i16,
     pub stick_x: i8,
     pub lr: f32,
@@ -1176,6 +1180,7 @@ impl YoshiEgg {
             damage: YOSHI_EGG_HITBOX.damage,
             is_spin: false,
             exploded: false,
+            expired: false,
             throw_force,
             stick_x,
             lr: if spawn.facing < 0.0 { -1.0 } else { 1.0 },
@@ -1247,6 +1252,7 @@ impl YoshiEgg {
                 fx.push(Fx::YoshiEggExplode(self.position));
                 fx.push(Fx::EggBreak(self.position));
                 self.explode();
+                self.expired = true;
                 return true;
             }
             self.rotate_z += self.spin_step;
@@ -2014,6 +2020,9 @@ impl Weapon {
             Weapon::Bomb(_) => wflags(false, true, false, false),
             // The burst clears `can_hop` and `can_reflect` only.
             Weapon::BossBullet(_) => wflags(false, true, true, true),
+            // Both egg explosions clear `can_reflect` and keep `can_setoff`;
+            // only the hit's clears `can_hop` (wpyoshieggthrow.c:66-113).
+            Weapon::Egg(e) if e.exploded => wflags(true, e.expired, false, false),
             Weapon::Boomerang(_) | Weapon::Egg(_) => wflags(true, true, true, false),
             Weapon::Cutter(_) | Weapon::PKThunder(_) => wflags(true, false, true, true),
             Weapon::Thunder(_) | Weapon::Trail(_) | Weapon::PKTrail(_) => {
@@ -2175,12 +2184,12 @@ impl Weapon {
             // `wpFoxBlasterProcHit`.
             Weapon::Blaster(_) => fx.push(Fx::FoxBlasterGlow(pos)),
             // `grSectorArwingWeaponLaser2DProcHit` for all four;
-            // `...3DProcHit` and `...3DProcAbsorb` burst, and the burst
-            // clears them.
+            // `...3DProcHit` and `...3DProcAbsorb` burst. The burst clears
+            // `proc_hit` but keeps `proc_absorb` (grsector.c:731-756).
             Weapon::Laser(l) => {
                 if !l.three_d {
                     fx.push(shock(l.damage));
-                } else if !l.exploded {
+                } else if !l.exploded || proc == Proc::Absorb {
                     crate::sound::play_fgm(crate::sound::id::nSYAudioFGMExplodeS);
                     fx.push(Fx::SparkleWhiteMultiExplode(pos));
                 }
@@ -2621,8 +2630,30 @@ fn laser_hit(laser: &ArwingLaser, h: LaserHit<'_>, defender: &mut Fighter) {
             *landed = Some((owner, h.stale.attack_id, h.stale.motion_count));
         }
     };
-    // The burst only damages: every callback but `proc_update` is cleared.
+    // `grSectorArwingWeaponLaserExplodeInitVars` (grsector.c:731-756)
+    // clears `can_reflect` and `can_shield` and every callback but
+    // `proc_update` and `proc_absorb`, and sets `can_absorb`: the burst is
+    // still absorbed (ftmain.c:3338), else only damages.
     if laser.exploded {
+        let flags = wflags(false, false, false, true);
+        let pre = pre_hit(
+            defender,
+            flags,
+            false,
+            false,
+            owner,
+            h.team,
+            h.rules,
+            h.slot,
+            staled,
+            laser.position,
+            laser.velocity,
+        );
+        if pre == PreHit::Absorbed {
+            record_weapon_victim(h.records, defender.port);
+            h.pending.absorb = true;
+            return;
+        }
         let contact =
             crate::combat::weapon_hit(defender, attack(laser.position, laser.velocity, false));
         if attack::HitOutcome::of(contact).registered() {
@@ -2746,9 +2777,15 @@ fn laser_procs(
         stale.handicap = r.handicap;
         *team = r.team;
     }
-    // `proc_absorb` destroys it.
+    // `proc_absorb` destroys it. The burst keeps `...3DProcAbsorb`
+    // (grsector.c:731-756), whose effects play again.
     if p.absorb {
-        hit_fx(laser, emit);
+        if laser.three_d {
+            crate::sound::play_fgm(crate::sound::id::nSYAudioFGMExplodeS);
+            emit.push(Fx::SparkleWhiteMultiExplode(laser.position));
+        } else {
+            hit_fx(laser, emit);
+        }
         return false;
     }
     true
@@ -3083,6 +3120,7 @@ fn stale_hit(
     landed: &mut Option<(u8, crate::stale::MotionAttackId, u16)>,
     owner: u8,
     fgm_id: u16,
+    can_shield: bool,
 ) -> attack::HitOutcome {
     let mut hitbox = *hitbox;
     hitbox.damage = stale.damage(hitbox.damage);
@@ -3096,7 +3134,7 @@ fn stale_hit(
             pos_prev: position - velocity,
             source: crate::combat::HitSource::Weapon { vel_x: velocity.x },
             handicap: stale.handicap,
-            can_shield: true,
+            can_shield,
             owner: Some(owner),
             is_hitlag_victim: None,
             fgm_id: Some(fgm_id),
@@ -4391,6 +4429,7 @@ impl WeaponPool {
                         &mut self.landed[i],
                         t.owner_port,
                         *crate::item_sounds::weapon::PIKACHU_THUNDER_TRAIL,
+                        true,
                     )
                     .registered()
                     {
@@ -4497,10 +4536,43 @@ impl WeaponPool {
                 Weapon::Cutter(c) => c.damage,
                 Weapon::Monster(_) | Weapon::Laser(_) => unreachable!("handled above"),
             };
-            // The exploding egg keeps the record of what the egg hit and is
-            // only a hurtbox test now.
+            // The exploding egg keeps the record of what the egg hit. Its
+            // callbacks are cleared, but it keeps `can_setoff` (ROM egg
+            // attributes) and so still clanks with fighter attacks
+            // (ftmain.c:3269); it can no longer be reflected or absorbed.
+            // The expiry's burst also passes shields.
             if let Weapon::Egg(egg) = weapon {
                 if egg.exploded {
+                    let mut staled = hitbox;
+                    staled.damage = self.stale[i].damage(hitbox.damage);
+                    let flags = Weapon::Egg(*egg).flags();
+                    let pre = pre_hit(
+                        defender,
+                        flags,
+                        Weapon::Egg(*egg).is_grounded(),
+                        self.set_off[i],
+                        owner,
+                        self.teams[i],
+                        rules,
+                        i,
+                        staled,
+                        position,
+                        velocity,
+                    );
+                    match pre {
+                        PreHit::Passed => continue,
+                        // `hit_attack_damage`; `proc_setoff` is cleared.
+                        PreHit::SetOff => {
+                            self.set_off[i] = true;
+                            egg.hit_ports |= bit;
+                            record_weapon_victim(records, defender.port);
+                            continue;
+                        }
+                        PreHit::None
+                        | PreHit::Reflected
+                        | PreHit::ReflectorBroke
+                        | PreHit::Absorbed => {}
+                    }
                     if stale_hit(
                         &hitbox,
                         position,
@@ -4510,6 +4582,7 @@ impl WeaponPool {
                         &mut self.landed[i],
                         owner,
                         fgm_id,
+                        !egg.expired,
                     )
                     .registered()
                     {
@@ -6691,6 +6764,36 @@ mod tests {
         assert_eq!(f.hits.attack_shield_push, 2);
     }
 
+    /// `ftMainSetHitInteractStats(..., TRUE)` clears `gFTMainIsAttackDetect`
+    /// for every collision of the group (ftmain.c:2006): a weapon that
+    /// rebounds one collision of a group is not met again by the group's
+    /// next one. Two 2-damage collisions of group 0 against a 20-damage
+    /// Fireball (`20 - 10 < 2` fails: the Fireball wins): one rebound, one
+    /// set-off spark.
+    #[test]
+    #[cfg_attr(ssb64_stub_tables, ignore = "needs the ROM-generated tables")]
+    fn a_rebounded_attack_group_meets_a_weapon_once() {
+        let at = Vec3::new(120.0, 100.0, 0.0);
+        let mut weapons = fireball_at(at, -1.0);
+        for w in weapons.slots.values_mut().flatten() {
+            if let Weapon::Fireball(f) = w {
+                f.damage = 20;
+            }
+        }
+        let mut f = swinging(FighterKind::Mario, 2, at);
+        f.attack_colls[1] = f.attack_colls[0];
+        weapons.search_hits(&mut f);
+        let set_offs = f.hits.effects[..f.hits.effects_len]
+            .iter()
+            .flatten()
+            .filter(|e| e.kind == crate::effect::HitEffectKind::SetOff)
+            .count();
+        assert_eq!(set_offs, 1);
+        assert!(f.attack_colls[..2]
+            .iter()
+            .all(|c| c.records[0].group_id == 0));
+    }
+
     /// `ftMainUpdateAttackStatWeapon` records the fighter with
     /// `nGMHitTypeAttack` (a `group_id`, no `timer_rehit`), even for a
     /// `can_rehit_fighter` weapon: Clefairy's swarm, set off by an attack,
@@ -6928,6 +7031,107 @@ mod tests {
         assert_eq!(
             ness.status.status,
             crate::status::AnyStatus::Ness(crate::status::NessStatus::SpecialLwHit)
+        );
+    }
+
+    /// An exploded Yoshi egg at `at`: `wpYoshiEggExpireInitVars` when
+    /// `expired`, else `wpYoshiEggHitInitVars`.
+    fn exploded_egg(at: Vec3, expired: bool) -> WeaponPool {
+        let mut weapons = WeaponPool::default();
+        assert!(weapons.spawn(WeaponSpawn {
+            kind: WeaponKind::YoshiEgg {
+                throw_force: 10,
+                stick_x: 0,
+                scale: Vec3::new(1.0, 1.0, 1.0),
+            },
+            owner_port: 0,
+            team: 0,
+            stale: crate::stale::WeaponStale::FRESH,
+            position: at,
+            facing: 1.0,
+        }));
+        for w in weapons.slots.values_mut().flatten() {
+            if let Weapon::Egg(e) = w {
+                e.is_spin = true;
+                e.position = at;
+                e.explode();
+                e.expired = expired;
+            }
+        }
+        weapons
+    }
+
+    /// ftmain.c:3269: the exploded egg keeps `can_setoff` (ROM egg
+    /// attributes), so a fighter attack still clanks with it. A 15-damage
+    /// attack against the 14-damage burst: `15 - 10 < 14` rebounds the
+    /// fighter, `14 - 10 < 15` sets the burst off before the hurtboxes.
+    #[test]
+    #[cfg_attr(ssb64_stub_tables, ignore = "needs the ROM-generated tables")]
+    fn an_exploded_egg_still_clanks_with_an_attack() {
+        let at = Vec3::new(120.0, 100.0, 0.0);
+        // No attack: the burst reaches the body.
+        let mut weapons = exploded_egg(at, false);
+        let mut f = Fighter::new(FighterKind::Mario, 1, 3);
+        f.situation = Situation::Ground;
+        weapons.apply_hits(&mut f);
+        crate::combat::resolve(&mut f);
+        assert_eq!(f.damage, 14);
+
+        let mut weapons = exploded_egg(at, false);
+        let mut f = swinging(FighterKind::Mario, 15, at);
+        weapons.apply_hits(&mut f);
+        assert_eq!(f.hits.attack_shield_push, 15);
+        crate::combat::resolve(&mut f);
+        assert_eq!(f.damage, 0);
+        // `proc_setoff` is cleared: the burst lives on.
+        assert_eq!(weapons.active_count(), 1);
+    }
+
+    /// `wpYoshiEggExpireInitVars` clears `can_shield`; the hit explosion
+    /// (`wpYoshiEggHitInitVars`) keeps it (ftmain.c:3372).
+    #[test]
+    #[cfg_attr(ssb64_stub_tables, ignore = "needs the ROM-generated tables")]
+    fn only_the_expired_egg_burst_passes_shields() {
+        for expired in [false, true] {
+            let mut weapons = exploded_egg(Vec3::new(0.0, 100.0, 0.0), expired);
+            let mut f = Fighter::new(FighterKind::Mario, 1, 3);
+            f.situation = Situation::Ground;
+            f.guard.is_shield = true;
+            f.guard.shield_health = 55.0;
+            weapons.apply_hits(&mut f);
+            assert_eq!(f.hits.shield_damage > 0, !expired, "expired {expired}");
+            crate::combat::resolve(&mut f);
+            assert_eq!(f.damage > 0, expired, "expired {expired}");
+        }
+    }
+
+    /// grsector.c:731-756: the 3D laser's burst keeps `can_absorb` and
+    /// `proc_absorb` (`...3DProcAbsorb`, which destroys it), and
+    /// ftmain.c:3338 absorbs it before any damage.
+    #[test]
+    #[cfg_attr(ssb64_stub_tables, ignore = "needs the ROM-generated tables")]
+    fn psi_magnet_absorbs_the_arwing_laser_burst() {
+        let mut ness = Fighter::new(FighterKind::Ness, 1, 3);
+        ness.situation = Situation::Ground;
+        ness.damage = 50;
+        crate::status::set_any_status(
+            &mut ness,
+            crate::status::AnyStatus::Ness(crate::status::NessStatus::SpecialLwHold),
+            0.0,
+            crate::status::StatusTiming::unknown(),
+        );
+        let center = ness.joint_world(0, Vec3::new(300.0, 195.0, 0.0));
+        let mut laser = ArwingLaser::new(true, center, Vec3::ZERO, Vec3::ZERO, 0.0);
+        laser.explode();
+        let mut weapons = WeaponPool::default();
+        assert!(weapons.spawn_arwing_laser(laser));
+        weapons.apply_hits(&mut ness);
+        assert!(ness.hits.absorb_lr != 0.0);
+        assert!(ness.damage < 50);
+        assert_eq!(
+            weapons.active_count(),
+            0,
+            "`proc_absorb` destroys the burst"
         );
     }
 

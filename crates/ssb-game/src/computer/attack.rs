@@ -1323,6 +1323,15 @@ impl Computer {
                 self.walk_stop_wait = 0;
                 return;
             }
+            // Own Star or Hammer: walk straight at the target
+            // (ftcomputer.c:7196, 7303, 7368, 7495).
+            if crate::combat::star_hitstatus(f) == crate::combat::HitStatus::Invincible
+                || crate::item_use::holds_hammer(f)
+            {
+                self.follow_walk(f, world);
+                self.walk_stop_wait = 0;
+                return;
+            }
             if objective == Objective::Unknown1 {
                 self.projectile_count = 0;
                 self.follow_walk(f, world);

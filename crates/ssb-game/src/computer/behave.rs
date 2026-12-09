@@ -224,7 +224,8 @@ pub fn opponent(f: &Fighter) -> Opponent {
         floor_line: f.floor.map(|s| s.line),
         facing: f.facing,
         damage: f.damage,
-        star_invincible: false,
+        // `star_hitstatus == nGMHitStatusInvincible` (ftcomputer.c:3821, 5695).
+        star_invincible: crate::combat::star_hitstatus(f) == crate::combat::HitStatus::Invincible,
         has_hammer: crate::item_use::holds_hammer(f),
         kind: f.kind,
         damage_size: damage_size(f),
@@ -531,6 +532,18 @@ impl Computer {
         ) {
             self.set_command_wait_short(grounded, input::MOVE_AUTO_STICK_TILT_HI_RELEASE_Z);
             return 0;
+        }
+        // ftcomputer.c:6008-6023: fire the Barrel Cannon once it points
+        // within 0.05 rad of up over the stage. The barrel's translate and
+        // `rotate.z` (`grJungleTaruCannGetPosition`/`GetRotate`) are the
+        // copies the stage publishes to the fighter in the barrel.
+        if status == AnyStatus::Common(Status::TaruCann) {
+            let mut barrel = f.hazard.anchor;
+            barrel.y = 2000.0;
+            if world.over_stage(barrel) && f.hazard.barrel_rotate.abs() < 0.05 {
+                self.set_command_immediate(input::STICK_N_BUTTON_B_Z_RELEASE_A_PRESS);
+                return 0;
+            }
         }
         if status == AnyStatus::Common(Status::CatchWait) {
             let script = if f.pos.x < 0.0 {

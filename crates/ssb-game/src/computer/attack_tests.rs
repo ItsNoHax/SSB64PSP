@@ -898,3 +898,53 @@ fn the_1p_link_holds_back_an_attack_until_hurt() {
     assert!(com.find_target(&f, &w));
     assert!(com.detect_target(&f, &w, 0.0));
 }
+
+#[test]
+#[cfg_attr(ssb64_stub_tables, ignore = "needs the ROM-generated tables")]
+fn an_own_star_or_hammer_walks_straight_at_a_far_target() {
+    // ftcomputer.c:7196, 7303, 7368, 7495: from afar, with no projectile,
+    // a starred or Hammer-holding CPU walks at the target
+    // (`walk_stop_wait = 0`) and keeps its projectile count; otherwise
+    // the Unknown1 objective resets the count.
+    let opponents = [player_at(1900.0)];
+    let w = world(&opponents, &[]);
+    for objective in [
+        Objective::Attack,
+        Objective::Unknown1,
+        Objective::Ally,
+        Objective::Patrol,
+    ] {
+        for case in 0..3 {
+            let mut f = standing_mario(0.0);
+            // No projectile special: `func_ovl3_80138AA8` fails.
+            // nor charges a neutral special.
+            f.kind = FighterKind::Captain;
+            match case {
+                1 => f.star_invincible_frames = 100,
+                2 => holding(
+                    &mut f,
+                    ItemKind::Equipment(equipment::Kind::Hammer),
+                    ItemType::Swing,
+                    0,
+                ),
+                _ => {}
+            }
+            crate::rng::set_seed(9);
+            let mut com = vs_cpu(&f, 9);
+            com.walk_stop_wait = 7;
+            com.projectile_count = 3;
+            // Past the follow wait (`func_ovl3_8013837C` returns 1).
+            (com.follow_since, com.follow_wait, com.follow_end) = (5, 0, 100);
+            com.follow_attack(&f, &w, objective);
+            if case == 0 {
+                if objective == Objective::Unknown1 {
+                    assert_eq!(com.projectile_count, 0);
+                }
+            } else {
+                assert_eq!(com.walk_stop_wait, 0, "{objective:?} {case}");
+                assert_eq!(com.projectile_count, 3, "{objective:?} {case}");
+                assert!(com.target_pos.x > 1000.0, "{objective:?} {case}");
+            }
+        }
+    }
+}

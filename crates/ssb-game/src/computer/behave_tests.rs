@@ -328,3 +328,44 @@ fn a_strong_hit_makes_a_far_standing_cpu_taunt() {
     assert_eq!(com.objective_status(&f, &w), -1);
     assert_eq!((com.attack_count, com.appeal_attempt_frames), (1, 0));
 }
+
+#[test]
+fn a_starred_opponent_is_seen_as_star_invincible() {
+    // ftcomputer.c:3821, 5695 read `star_hitstatus == nGMHitStatusInvincible`.
+    let mut f = standing_mario(0.0);
+    assert!(!opponent(&f).star_invincible);
+    f.star_invincible_frames = 1;
+    assert!(opponent(&f).star_invincible);
+}
+
+#[test]
+fn a_cpu_fires_the_barrel_cannon_when_it_points_up_over_the_stage() {
+    // ftcomputer.c:6008-6023.
+    let w = world(&[]);
+    let mut f = standing_mario(0.0);
+    f.situation = Situation::Air;
+    f.floor = None;
+    f.status.status = AnyStatus::Common(Status::TaruCann);
+    f.hazard.anchor = Vec3::new(500.0, -400.0, 0.0);
+    f.hazard.barrel_rotate = -0.04;
+    let mut com = cpu(&f, Behavior::Default);
+    crate::rng::set_seed(3);
+    assert_eq!(com.objective_status(&f, &w), 0);
+    assert_eq!(
+        com.command.map(|c| c.0),
+        Some(input::STICK_N_BUTTON_B_Z_RELEASE_A_PRESS)
+    );
+    // Turned 0.05 rad or more, or off the stage: it waits.
+    for (x, rotate) in [(500.0, 0.05), (500.0, -0.3), (2500.0, 0.0)] {
+        f.hazard.anchor.x = x;
+        f.hazard.barrel_rotate = rotate;
+        let mut com = cpu(&f, Behavior::Default);
+        crate::rng::set_seed(3);
+        let _ = com.objective_status(&f, &w);
+        assert_ne!(
+            com.command.map(|c| c.0),
+            Some(input::STICK_N_BUTTON_B_Z_RELEASE_A_PRESS),
+            "{x} {rotate}"
+        );
+    }
+}
