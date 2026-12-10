@@ -2167,11 +2167,16 @@ impl Fighter {
             );
             let mut want = self.pos + self.physics.vel_air;
             let speed = map::line_speed(surfaces.borrowed(), self.cliff.line);
-            if let Some((y, _)) =
-                map::floor_point(surfaces.borrowed(), self.cliff.line, want.x + speed.x)
-            {
-                want.x += speed.x;
-                want.y = y + self.transn.y;
+            // `ftCommonCliffCommon2ProcPhysics` (ftcommoncliffclimb.c:177-191):
+            // `pos.y` stays `translate.y` (no `vel.y`); the floor test
+            // takes its `dist` from there, then `pos.y += dist;
+            // pos.y += TransN.y`, in that order.
+            let x = want.x + speed.x;
+            if let Some(dist) = map::floor_distance(surfaces, self.cliff.line, x, self.pos.y) {
+                want.x = x;
+                want.y = self.pos.y;
+                want.y += dist;
+                want.y += self.transn.y;
                 self.physics.vel_air = want - self.pos;
             }
             Some((MapStep::CliffAir, want))
@@ -2337,17 +2342,6 @@ impl Fighter {
             // `SpecialHiEnd` and a grounded `SpecialAirHiBound` fall
             // (`mpCommonSetFighterFallOnGroundBreak`, `ftfoxstatus.h:286`).
             crate::status::switch_fox_special_hi_air(self);
-        } else if matches!(
-            self.status.status,
-            crate::status::AnyStatus::Fox(
-                crate::status::FoxStatus::SpecialLwStart
-                    | crate::status::FoxStatus::SpecialLwLoop
-                    | crate::status::FoxStatus::SpecialLwHit
-                    | crate::status::FoxStatus::SpecialLwEnd
-                    | crate::status::FoxStatus::SpecialLwTurn
-            )
-        ) {
-            crate::status::switch_fox_special_lw_air(self);
         } else if matches!(
             self.status.status,
             crate::status::AnyStatus::Donkey(
@@ -2942,6 +2936,7 @@ impl Fighter {
                 cliff,
                 ceil_heavy: crate::map::is_ceil_heavy_status(self.status.status)
                     && self.physics.vel_air.y >= crate::map::CEILHEAVY_VEL_Y_MIN,
+                project: false,
             },
             surfaces.borrowed(),
         );

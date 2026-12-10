@@ -912,6 +912,18 @@ where
     for f in seats.iter_mut().flatten() {
         f.settle_status(ground);
     }
+    // `ftDonkeyThrowFDamageSetStatus`'s tail (ftdonkeythrowfdamage.c:44-51):
+    // the held fighter at the hand of the `ThrowFDamage` pose just settled,
+    // then its parts updated (its `settle_status` resamples them).
+    let mut placed = false;
+    for i in 0..SEATS {
+        placed |= place_thrown_from(seats, i);
+    }
+    if placed {
+        for f in seats.iter_mut().flatten() {
+            f.settle_status(ground);
+        }
+    }
     flush_fighter_effects(seats, world.effects);
     flush_rumble(seats, world.rumble.as_deref_mut());
 }
@@ -1034,6 +1046,30 @@ pub fn exchange_from<S: HasFighter + ?Sized>(seats: &mut Seats<'_, S>, from: usi
         .or_else(|| (0..seats.len()).find(|&i| i != from && seats[i].is_some()));
     if let Some((a, b)) = to.and_then(|to| pair(seats, from, to)) {
         crate::grab::exchange(a, b);
+    }
+}
+
+/// [`crate::grab::place_thrown`] for the fighter seat `from` holds, when
+/// its `ThrowFDamage` asked for it. Returns whether a fighter was moved.
+pub fn place_thrown_from<S: HasFighter + ?Sized>(seats: &mut Seats<'_, S>, from: usize) -> bool {
+    let Some(f) = seats[from].as_deref() else {
+        return false;
+    };
+    if !f.fighter().grab.is_place_held {
+        return false;
+    }
+    let catch = f.fighter().grab.catch;
+    let to = catch
+        .and_then(|port| index_of(seats, port))
+        .filter(|&to| to != from);
+    match to.and_then(|to| pair(seats, from, to)) {
+        Some((catcher, held)) => crate::grab::place_thrown(catcher, held),
+        None => {
+            if let Some(f) = seats[from].as_deref_mut() {
+                f.fighter_mut().grab.is_place_held = false;
+            }
+            false
+        }
     }
 }
 

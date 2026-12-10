@@ -508,8 +508,11 @@ pub fn reset_stat_update(f: &mut Fighter) {
             let copy = f.kirby.copy_id;
             (matches!(copy, FighterKind::Samus | FighterKind::PolySamus)
                 && f.kirby.copy.samus_charge_level == crate::kirby_copy::CHARGE_MAX)
-                || (matches!(copy, FighterKind::Donkey | FighterKind::PolyDonkey)
-                    && f.kirby.copy.donkey_charge_level == crate::kirby_copy::GIANTPUNCH_CHARGE_MAX)
+                // ftparam.c:1288: Donkey, NDonkey or GDonkey copy.
+                || (matches!(
+                    copy,
+                    FighterKind::Donkey | FighterKind::PolyDonkey | FighterKind::GiantDonkey
+                ) && f.kirby.copy.donkey_charge_level == crate::kirby_copy::GIANTPUNCH_CHARGE_MAX)
         }
         _ => false,
     };

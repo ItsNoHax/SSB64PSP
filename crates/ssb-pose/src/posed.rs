@@ -652,7 +652,15 @@ impl PosedFighter {
     /// the pose drawn and the joints sampled through the hitlag that follows
     /// are the new status's (RE-472: Luigi's `DamageAir1` joints while a
     /// second flame meets him in hitlag). Call after the hit phase.
+    ///
+    /// A catcher's `ThrowFDamage` also resamples the hand the held fighter
+    /// is placed at, and that fighter, once placed, its parts
+    /// (`ftdonkeythrowfdamage.c:44-51`, [`ssb_game::grab::place_thrown`]).
     pub fn settle_status(&mut self, pack: &Pack<'_>) {
+        if core::mem::take(&mut self.fighter.grab.is_parts_pending) {
+            // `ftParamsUpdateFighterPartsTransformAll(capture_fp->joints[TopN])`.
+            self.sample_gameplay_joints(pack);
+        }
         let status = &self.fighter.status;
         if self.started == Some((status.status, status.entry)) {
             return;
@@ -660,6 +668,9 @@ impl PosedFighter {
         self.tick_animation(pack);
         self.apply_pose_writes(pack);
         self.sample_gameplay_joints(pack);
+        if self.fighter.grab.is_place_held {
+            self.sample_anchor(pack);
+        }
     }
 
     /// Puts the DObj writes a status queued (joint 4's pitch and scale,

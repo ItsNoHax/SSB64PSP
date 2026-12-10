@@ -142,6 +142,69 @@ fn substeps_retain_wall_contact_and_land_after_sliding() {
     assert!(moved.contacts.left_wall.is_some());
 }
 
+/// `MAP_PROC_TYPE_PROJECT` (mpcommon.c:520-533): a floor met is collided
+/// with (`mpProcessSetCollideFloor`), not landed on, and the substeps go on
+/// along it to the full move.
+#[test]
+fn a_project_sweep_rides_the_floor_through_its_remaining_substeps() {
+    let floor = surface(Kind::Floor, 2, (-1000, 0), (1000, 0), 0);
+    let (from, to) = (Vec3::new(0.0, 500.0, 0.0), Vec3::new(500.0, -500.0, 0.0));
+    let landed = air(&[floor], from, to);
+    assert!(landed.moved.floor.is_some());
+    assert!(landed.moved.pos.x < 500.0);
+    let projected = move_air_pushed(
+        &BODY,
+        from,
+        to,
+        Vec3::ZERO,
+        AirOptions {
+            project: true,
+            ..Default::default()
+        },
+        || [floor].into_iter(),
+    );
+    assert_eq!(projected.moved.pos, Vec3::new(500.0, 0.0, 0.0));
+    assert_eq!(projected.moved.floor, None);
+    assert!(projected.contacts.floor);
+}
+
+/// `mpProcessCheckTestFloorCollisionAdjNew` (mpprocess.c:2029-2079): when
+/// the sweep's floor is a pass-through line being dropped through
+/// (`ignore_line_id`), the floor under the wall met this substep is still
+/// tried.
+#[test]
+fn a_rejected_floor_hit_still_tries_the_floor_beside_the_wall() {
+    let linked = |mut s: MapSurface, v1: u16, v2: u16| {
+        let t = s.topology.as_mut().unwrap();
+        (t.vertex1, t.vertex2) = (v1, v2);
+        s
+    };
+    // A pit corner: the floor's right end is the wall's foot (vertex 5).
+    let floor = linked(surface(Kind::Floor, 2, (-1000, 0), (100, 0), 0), 4, 5);
+    let wall = linked(surface(Kind::LeftWall, 1, (100, 0), (100, 1000), 0), 5, 6);
+    let pass = surface(
+        Kind::Floor,
+        3,
+        (-1000, 1),
+        (1000, 1),
+        collision::flags::PASS,
+    );
+    let options = AirOptions {
+        ignore_line: Some(3),
+        ..AirOptions::default()
+    };
+    let moved = move_air(
+        &BODY,
+        Vec3::new(85.0, 3.0, 0.0),
+        Vec3::new(95.0, -3.0, 0.0),
+        options,
+        || [wall, floor, pass],
+    );
+    assert!(moved.contacts.left_wall.is_some());
+    assert_eq!(moved.moved.floor.map(|f| f.line), Some(2));
+    assert_eq!(moved.moved.pos, Vec3::new(90.0, 0.0, 0.0));
+}
+
 #[test]
 fn source_pass_callback_rejects_nearest_floor_without_retrying_the_probe() {
     let soft = surface(

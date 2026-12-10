@@ -5062,6 +5062,11 @@ unsafe fn session_frame(
                         .as_ref()
                         .map(|b| make_results(pack.as_ref(), b, &s.roster))
                         .unzip();
+                    // `mnVSResultsUpdateAutoHandicap` after the rankings
+                    // (mnvsresults.c:3356-3359).
+                    if let Some(r) = results.as_ref() {
+                        ssb_game::results::update_auto_handicap(r, &mut s.vs_state);
+                    }
                     s.vs_results = results;
                     s.vs_results_fighters = fighters;
                     s.screen = Screen::Results;

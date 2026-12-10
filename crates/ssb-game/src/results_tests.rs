@@ -130,3 +130,113 @@ fn no_contest_is_announced_without_any_music() {
     );
     crate::sound::uninstall();
 }
+
+/// `mnVSResultsUpdateAutoHandicap` on `points`, with humans at the given
+/// handicaps (`None`: a CPU at 9).
+fn auto_handicap(points: [i32; 4], handicaps: [Option<u8>; 4]) -> [u8; 4] {
+    use crate::players_vs::{BattleState, Handicap, PlayerKind};
+    let mut r = Results::new(&battle(Rule::Time, [(0, 0, 0), (0, 0, 0)]));
+    r.points = points;
+    let mut state = BattleState {
+        handicap: Handicap::Auto,
+        ..BattleState::default()
+    };
+    for (p, h) in state.players.iter_mut().zip(handicaps) {
+        p.pkind = if h.is_some() {
+            PlayerKind::Man
+        } else {
+            PlayerKind::Com
+        };
+        p.handicap = h.unwrap_or(9);
+    }
+    update_auto_handicap(&r, &mut state);
+    state.players.map(|p| p.handicap)
+}
+
+/// mnvsresults.c:2935-3156: the best human steps down, the worst up; CPUs
+/// never count.
+#[test]
+fn auto_handicap_moves_the_best_and_worst_humans_toward_each_other() {
+    let s = Some;
+    assert_eq!(
+        auto_handicap([5, 1, 3, 9], [s(5), s(5), s(5), None]),
+        [4, 6, 5, 9]
+    );
+    // Equal points: the best is the higher handicap, the worst the lower.
+    assert_eq!(
+        auto_handicap([3, 3, 0, 0], [s(5), s(6), s(5), None]),
+        [5, 5, 6, 9]
+    );
+    assert_eq!(
+        auto_handicap([3, 0, 0, 0], [s(5), s(6), s(4), None]),
+        [4, 6, 5, 9]
+    );
+    // Equal points and handicaps: the lower port.
+    assert_eq!(
+        auto_handicap([2, 2, 0, 0], [s(5), s(5), s(5), None]),
+        [4, 5, 6, 9]
+    );
+}
+
+/// mnvsresults.c:3108-3146: at a bound the other side moves by two, and
+/// against both bounds the next best human takes the step.
+#[test]
+fn auto_handicap_respects_its_bounds() {
+    let s = Some;
+    assert_eq!(
+        auto_handicap([3, 0, 0, 0], [s(1), s(5), None, None]),
+        [1, 7, 9, 9]
+    );
+    assert_eq!(
+        auto_handicap([3, 0, 0, 0], [s(5), s(9), None, None]),
+        [3, 9, 9, 9]
+    );
+    assert_eq!(
+        auto_handicap([3, 0, 0, 0], [s(1), s(9), None, None]),
+        [1, 9, 9, 9]
+    );
+    assert_eq!(
+        auto_handicap([3, 0, 0, 0], [s(1), s(8), None, None]),
+        [1, 8, 9, 9]
+    );
+    // Best at 1, worst at 8: the second best (most points) steps down.
+    assert_eq!(
+        auto_handicap([5, 3, 0, 1], [s(1), s(4), s(8), s(4)]),
+        [1, 3, 9, 4]
+    );
+    // Best at 2, worst at 9: best and the human on its points step down.
+    assert_eq!(
+        auto_handicap([5, 0, 5, 0], [s(2), s(9), s(2), None]),
+        [1, 9, 1, 9]
+    );
+}
+
+#[cfg_attr(ssb64_stub_tables, ignore = "needs the ROM-generated tables")]
+#[test]
+fn auto_handicap_needs_two_humans_a_contest_and_the_auto_setting() {
+    use crate::players_vs::{BattleState, Handicap, PlayerKind};
+    let s = Some;
+    assert_eq!(
+        auto_handicap([5, 0, 0, 0], [s(5), None, None, None]),
+        [5, 9, 9, 9]
+    );
+    let mut r = Results::new(&battle(Rule::Time, [(0, 0, 0), (0, 0, 0)]));
+    r.points = [5, 0, 0, 0];
+    let mut state = BattleState::default();
+    for p in &mut state.players[..2] {
+        p.pkind = PlayerKind::Man;
+        p.handicap = 5;
+    }
+    update_auto_handicap(&r, &mut state);
+    assert_eq!(state.players[0].handicap, 5);
+    state.handicap = Handicap::Auto;
+    r.kind = Kind::NoContest;
+    update_auto_handicap(&r, &mut state);
+    assert_eq!(state.players[0].handicap, 5);
+    r.kind = Kind::TimeRoyal;
+    update_auto_handicap(&r, &mut state);
+    assert_eq!(
+        (state.players[0].handicap, state.players[1].handicap),
+        (4, 6)
+    );
+}

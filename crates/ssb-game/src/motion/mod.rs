@@ -1313,19 +1313,26 @@ pub fn decode_attack_coll(w: [u32; 5]) -> (usize, i8, crate::attack::Hitbox) {
 /// Up to this many `MakeAttackColl` commands are read from one script.
 pub const SCRIPT_ATTACK_COLLS_MAX: usize = 4;
 
+/// A `MakeAttackColl` command's `is_hit_ground_air` bits as
+/// `(is_hit_air, is_hit_ground)` (`ftmain.c:244-245`).
+pub const fn attack_coll_reach(w3: u32) -> (bool, bool) {
+    (w3 & 1 != 0, w3 & 2 != 0)
+}
+
 /// The `MakeAttackColl` commands the status's motion script makes, in
-/// script order, by [`decode_attack_coll`]: the script is read once
-/// straight through, into subroutines and gotos, to its `End` (loops run
-/// once). Only for scripts whose boxes the port tests outside the
-/// attack-collision update, such as the catch boxes.
+/// script order, by [`decode_attack_coll`], each with its
+/// [`attack_coll_reach`]: the script is read once straight through, into
+/// subroutines and gotos, to its `End` (loops run once). Only for scripts
+/// whose boxes the port tests outside the attack-collision update, such as
+/// the catch boxes.
 pub fn script_attack_colls(
     kind: FighterKind,
     status: AnyStatus,
 ) -> (
-    [(usize, i8, crate::attack::Hitbox); SCRIPT_ATTACK_COLLS_MAX],
+    [(usize, i8, crate::attack::Hitbox, (bool, bool)); SCRIPT_ATTACK_COLLS_MAX],
     usize,
 ) {
-    let mut out = [(0, 0, crate::attack::Hitbox::NONE); SCRIPT_ATTACK_COLLS_MAX];
+    let mut out = [(0, 0, crate::attack::Hitbox::NONE, (false, false)); SCRIPT_ATTACK_COLLS_MAX];
     let mut n = 0;
     let (Some(desc), Some(table)) = (motion_desc(kind, status), fighter_scripts(kind)) else {
         return (out, n);
@@ -1353,7 +1360,9 @@ pub fn script_attack_colls(
             op::END => break,
             op::MAKE_ATTACK_COLL | op::MAKE_ATTACK_COLL_SCALED => {
                 if n < SCRIPT_ATTACK_COLLS_MAX {
-                    out[n] = decode_attack_coll([w, word(1), word(2), word(3), word(4)]);
+                    let (id, joint, hitbox) =
+                        decode_attack_coll([w, word(1), word(2), word(3), word(4)]);
+                    out[n] = (id, joint, hitbox, attack_coll_reach(word(3)));
                     n += 1;
                 }
             }
@@ -1434,8 +1443,7 @@ fn make_attack_coll(f: &mut Fighter, w: [u32; 5], opcode: u32) {
     coll.angle = sign(w[3] >> 22, 10);
     coll.kb_scale = ((w[3] >> 12) & 0x3FF) as i32;
     coll.kb_weight = ((w[3] >> 2) & 0x3FF) as i32;
-    coll.is_hit_air = w[3] & 1 != 0;
-    coll.is_hit_ground = w[3] & 2 != 0;
+    (coll.is_hit_air, coll.is_hit_ground) = attack_coll_reach(w[3]);
     coll.shield_damage = sign(w[4] >> 24, 8);
     coll.fgm_level = ((w[4] >> 21) & 7) as u8;
     coll.fgm_kind = ((w[4] >> 17) & 0xF) as u8;

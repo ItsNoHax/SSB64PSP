@@ -38,7 +38,7 @@
 
 ## Verification
 
-Baseline (audit batches A-D merged, unvalidated by owner): batch 199 (hardware: RE-575, RE-585, RE-590); batch 200 audio-only: PSP builds, 5 goldens, smoke, Slim sleep/wake (RE-591); deepest game stack 127,752 B (golden 95,896 B) of 524288; peak golden memory 13,434,880 B.
+Baseline (audit batches A-D and audit-2 fixes merged, unvalidated by owner): batch 199 (hardware: RE-575, RE-585, RE-590); batch 200 audio-only: PSP builds, 5 goldens, smoke, Slim sleep/wake (RE-591); deepest game stack 127,752 B (golden 95,896 B) of 524288; peak golden memory 13,434,880 B.
 
 | Check | Result |
 |---|---|
@@ -46,7 +46,7 @@ Baseline (audit batches A-D merged, unvalidated by owner): batch 199 (hardware: 
 | `cargo test --workspace`, `SSB64_STUB_TABLES=1`, no ROM | pass |
 | `cargo +1.98.0 clippy -D warnings`, `cargo fmt --all --check` | pass |
 | Three PSP release builds (game, installer, viewer) | compile |
-| Goldens | 286 of 286 after audit batches A-D: 5 rebaselined (2 TransN z, 3 F_CLC_DTOR32 knockback) |
+| Goldens | 286 of 286 after audit-2 fixes: none moved (earlier A-D: 5 rebaselined) |
 | PPSSPP smoke: `tools/run-ppsspp.sh --crate psp-game --seconds 20` | exit 0, screenshot |
 | Physical PSP | PSP-2000 and PSP-1000, 6.61 ARK, PSPLink v3.2.1; opening A/B RE-530, RE-532; `stack_poison` RE-531 |
 | ROMs | `rom/Super Smash Bros. (USA).z64`, `refs/ssb-decomp-re/baserom.us.z64`; SHA-1 `e2929e10...` |

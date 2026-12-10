@@ -2655,13 +2655,17 @@ pub struct FoxSpecialHiState {
     pub angle: f32,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct FoxSpecialLwState {
     pub release_lag: u8,
     pub released: bool,
     pub gravity_delay: u8,
     pub turn_frames: u8,
     pub turned: bool,
+    /// TopN's `rotate.y` while turning: `lr * 90°` from `ftMainSetStatus`,
+    /// stepped by [`fox_reflector_turn_dec_frames`]. Read through
+    /// [`fox_reflector_model_yaw`].
+    pub yaw: f32,
     /// `status_vars.fox.speciallw.effect_gobj`. Presentation only; read it
     /// through [`fox_reflector_effect`].
     pub effect: Option<FoxReflectorEffect>,
@@ -2850,9 +2854,38 @@ fn set_fox_special_lw_phase(f: &mut Fighter, phase: u8) {
     };
     set_any_status(f, AnyStatus::Fox(status), 0.0, timing);
     if phase == 1 {
-        f.fox_special_lw.turn_frames = 4;
+        // `ftFoxSpecialLwTurnInitStatusVars` (ftfoxspeciallw.c:208-217):
+        // the setter runs the first turn step itself, so the status lasts
+        // three updates and `lr` flips in the setter.
+        f.fox_special_lw.turn_frames = FOX_REFLECTOR_TURN_FRAMES;
         f.fox_special_lw.turned = false;
+        f.fox_special_lw.yaw = f.topn_lr * f_clc_dtor32(90.0);
+        fox_reflector_turn_dec_frames(f);
     }
+}
+
+/// `FTFOX_REFLECTOR_TURN_FRAMES` (ftfox.h:23).
+const FOX_REFLECTOR_TURN_FRAMES: u8 = 4;
+
+/// `ftFoxSpecialLwTurnDecTurnFrames` @ 0x8015CF50 (ftfoxspeciallw.c:175-189).
+fn fox_reflector_turn_dec_frames(f: &mut Fighter) {
+    f.fox_special_lw.turn_frames = f.fox_special_lw.turn_frames.saturating_sub(1);
+    if !f.fox_special_lw.turned && f.fox_special_lw.turn_frames <= FOX_REFLECTOR_TURN_FRAMES {
+        f.fox_special_lw.turned = true;
+        // Writes `lr` alone.
+        set_lr(f, f.facing.flipped());
+    }
+    f.fox_special_lw.yaw += f_clc_dtor32(-(180.0 / FOX_REFLECTOR_TURN_FRAMES as f32));
+}
+
+/// TopN's yaw while the Reflector turns (`ftFoxSpecialLwTurnDecTurnFrames`
+/// steps it from the `lr * 90°` `ftMainSetStatus` wrote).
+pub fn fox_reflector_model_yaw(f: &Fighter) -> Option<f32> {
+    matches!(
+        f.status.status,
+        AnyStatus::Fox(FoxStatus::SpecialLwTurn | FoxStatus::SpecialAirLwTurn)
+    )
+    .then_some(f.fox_special_lw.yaw)
 }
 
 /// The Reflector's hexagon while it exists: every Reflector status passes
@@ -3177,28 +3210,6 @@ pub fn switch_fox_special_hi_air(f: &mut Fighter) {
     } else {
         physics::clamp_air_vel_x(&mut f.physics, f.attributes.air_speed_max_x);
     }
-}
-
-pub fn switch_fox_special_lw_air(f: &mut Fighter) {
-    let (status, timing) = match f.status.status {
-        AnyStatus::Fox(FoxStatus::SpecialLwStart) => {
-            (FoxStatus::SpecialAirLwStart, StatusTiming::frames(4.0))
-        }
-        AnyStatus::Fox(FoxStatus::SpecialLwLoop) => {
-            (FoxStatus::SpecialAirLwLoop, StatusTiming::unknown())
-        }
-        AnyStatus::Fox(FoxStatus::SpecialLwHit) => {
-            (FoxStatus::SpecialAirLwHit, StatusTiming::frames(6.0))
-        }
-        AnyStatus::Fox(FoxStatus::SpecialLwEnd) => {
-            (FoxStatus::SpecialAirLwEnd, StatusTiming::frames(18.0))
-        }
-        AnyStatus::Fox(FoxStatus::SpecialLwTurn) => {
-            (FoxStatus::SpecialAirLwTurn, StatusTiming::unknown())
-        }
-        _ => return,
-    };
-    set_any_status(f, AnyStatus::Fox(status), f.status.anim_frame, timing);
 }
 
 /// `ftMarioSpecialAirNSwitchStatusGround` @ 0x80155F4C.
@@ -5145,26 +5156,25 @@ pub fn clip_speed(f: &Fighter) -> f32 {
 /// `ftCommonFallSpecialProcMap` for helpless falls, else the plain
 /// [`set_landing`].
 pub fn set_landing_or_landing_air(f: &mut Fighter) {
-    let fox_reflector_ground = match f.status.status {
-        AnyStatus::Fox(FoxStatus::SpecialAirLwStart) => {
-            Some((FoxStatus::SpecialLwStart, StatusTiming::frames(4.0)))
+    // The aerial Reflector statuses' `proc_map` is
+    // `mpCommonProcFighterWaitOrLanding` (`ftfoxstatus.h:446-526`): landing
+    // ends the Reflector (`mpCommonSetFighterWaitOrLanding`,
+    // `mpcommon.c:673`); there is no grounded counterpart switch.
+    if matches!(
+        f.status.status,
+        AnyStatus::Fox(
+            FoxStatus::SpecialAirLwStart
+                | FoxStatus::SpecialAirLwLoop
+                | FoxStatus::SpecialAirLwHit
+                | FoxStatus::SpecialAirLwEnd
+                | FoxStatus::SpecialAirLwTurn
+        )
+    ) {
+        if f.physics.vel_air.y > ATTACKAIR_SKIPLANDING_VEL_Y_MAX {
+            set_wait(f);
+        } else {
+            set_landing(f);
         }
-        AnyStatus::Fox(FoxStatus::SpecialAirLwLoop) => {
-            Some((FoxStatus::SpecialLwLoop, StatusTiming::unknown()))
-        }
-        AnyStatus::Fox(FoxStatus::SpecialAirLwHit) => {
-            Some((FoxStatus::SpecialLwHit, StatusTiming::frames(6.0)))
-        }
-        AnyStatus::Fox(FoxStatus::SpecialAirLwEnd) => {
-            Some((FoxStatus::SpecialLwEnd, StatusTiming::frames(18.0)))
-        }
-        AnyStatus::Fox(FoxStatus::SpecialAirLwTurn) => {
-            Some((FoxStatus::SpecialLwTurn, StatusTiming::unknown()))
-        }
-        _ => None,
-    };
-    if let Some((status, timing)) = fox_reflector_ground {
-        set_any_status(f, AnyStatus::Fox(status), f.status.anim_frame, timing);
         return;
     }
     let fox_ground = match f.status.status {
@@ -7105,12 +7115,7 @@ fn update_extended(f: &mut Fighter) {
                 f.fox_special_lw.released = true;
             }
             f.fox_special_lw.release_lag = f.fox_special_lw.release_lag.saturating_sub(1);
-            f.fox_special_lw.turn_frames = f.fox_special_lw.turn_frames.saturating_sub(1);
-            if !f.fox_special_lw.turned {
-                // `ftFoxSpecialLwTurnDecTurnFrames` flips `lr` alone.
-                set_lr(f, f.facing.flipped());
-                f.fox_special_lw.turned = true;
-            }
+            fox_reflector_turn_dec_frames(f);
             if f.fox_special_lw.turn_frames == 0 {
                 if f.fox_special_lw.released && f.fox_special_lw.release_lag == 0 {
                     set_fox_special_lw_phase(f, 2);
@@ -9580,6 +9585,25 @@ mod tests {
         assert_eq!(f.status.status, Status::FallSpecial);
     }
 
+    /// The aerial Reflector lands into Wait or Landing, never the grounded
+    /// Reflector (`ftfoxstatus.h:446-526`, `mpcommon.c:673`).
+    #[test]
+    fn an_aerial_reflector_lands_into_wait_or_landing() {
+        for (vy, want) in [(-5.0, Status::Wait), (-30.0, Status::LandingLight)] {
+            let mut f = Fighter::new(FighterKind::Fox, 0, 3);
+            f.situation = Situation::Air;
+            set_any_status(
+                &mut f,
+                AnyStatus::Fox(FoxStatus::SpecialAirLwLoop),
+                0.0,
+                StatusTiming::unknown(),
+            );
+            f.physics.vel_air.y = vy;
+            set_landing_or_landing_air(&mut f);
+            assert_eq!(f.status.status, AnyStatus::Common(want));
+        }
+    }
+
     #[test]
     fn fall_special_landing_goes_to_wait_when_not_falling_fast() {
         let mut f = airborne_mario();
@@ -10764,6 +10788,42 @@ mod tests {
                 f.status.status
             );
         }
+    }
+
+    /// `ftFoxSpecialLwTurnSetStatus` runs the first turn step itself: `lr`
+    /// flips in the setter, the turn lasts three updates, and TopN's yaw
+    /// takes four `-45°` steps from `lr * 90°` (ftfoxspeciallw.c:175-224).
+    #[test]
+    fn the_reflector_turn_flips_in_its_setter_and_lasts_three_updates() {
+        let mut f = Fighter::new(FighterKind::Fox, 0, 3);
+        f.situation = Situation::Ground;
+        f.facing = Facing::Right;
+        set_any_status(
+            &mut f,
+            AnyStatus::Fox(FoxStatus::SpecialLwLoop),
+            0.0,
+            StatusTiming::unknown(),
+        );
+        f.input.buttons = N64Buttons(N64Buttons::B);
+        set_fox_special_lw_phase(&mut f, 1);
+        let step = f_clc_dtor32(-(180.0 / 4.0));
+        let mut yaw = f_clc_dtor32(90.0) + step;
+        assert_eq!(f.status.status, AnyStatus::Fox(FoxStatus::SpecialLwTurn));
+        assert_eq!(f.facing, Facing::Left);
+        assert_eq!(f.fox_special_lw.turn_frames, 3);
+        assert_eq!(fox_reflector_model_yaw(&f), Some(yaw));
+        for _ in 0..2 {
+            update_extended(&mut f);
+            yaw += step;
+            assert_eq!(f.status.status, AnyStatus::Fox(FoxStatus::SpecialLwTurn));
+            assert_eq!(f.facing, Facing::Left);
+            assert_eq!(fox_reflector_model_yaw(&f), Some(yaw));
+        }
+        update_extended(&mut f);
+        assert_eq!(f.status.status, AnyStatus::Fox(FoxStatus::SpecialLwLoop));
+        assert_eq!(f.facing, Facing::Left);
+        assert_eq!(fox_reflector_model_yaw(&f), None);
+        assert_eq!(crate::slope_contour::topn_yaw(&f), -f_clc_dtor32(90.0));
     }
 
     /// `ftParamSetStickLR`, `ftFoxSpecialLwTurnDecTurnFrames` and

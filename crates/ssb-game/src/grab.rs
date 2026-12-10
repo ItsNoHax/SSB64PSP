@@ -398,16 +398,17 @@ fn catch_colls(
     kind: FighterKind,
     status: AnyStatus,
 ) -> (
-    [(Hitbox, u8); crate::motion::SCRIPT_ATTACK_COLLS_MAX],
+    [(Hitbox, u8, (bool, bool)); crate::motion::SCRIPT_ATTACK_COLLS_MAX],
     usize,
 ) {
     let (colls, n) = crate::motion::script_attack_colls(kind, status);
-    let mut out = [(Hitbox::NONE, 0); crate::motion::SCRIPT_ATTACK_COLLS_MAX];
-    for (o, &(_, joint, hitbox)) in out.iter_mut().zip(&colls[..n]) {
+    let mut out = [(Hitbox::NONE, 0, (false, false)); crate::motion::SCRIPT_ATTACK_COLLS_MAX];
+    for (o, &(_, joint, hitbox, reach)) in out.iter_mut().zip(&colls[..n]) {
         // `ftParamGetJointID`.
         *o = (
             hitbox,
             i32::from(crate::fteffect::joint_id(kind, joint)).max(0) as u8,
+            reach,
         );
     }
     (out, n)
@@ -750,6 +751,15 @@ pub struct GrabState {
     /// position with its diamond, run by the next physics step, which has
     /// the map (RE-472).
     pub release_sweep: Option<(Vec3, crate::ground::BodyColl)>,
+    /// Catcher side: `ftDonkeyThrowFDamageSetStatus` ran with a fighter
+    /// held, so the held fighter is placed at the new pose's hand
+    /// (`ftCommonThrownProcPhysics(catch_gobj)`) in the settle pass
+    /// ([`place_thrown`]; ftdonkeythrowfdamage.c:44-51).
+    pub is_place_held: bool,
+    /// Held side: [`place_thrown`] moved this fighter, so its parts are
+    /// resampled (`ftParamsUpdateFighterPartsTransformAll` on its TopN,
+    /// ftdonkeythrowfdamage.c:50).
+    pub is_parts_pending: bool,
     /// Events for the partner, drained by [`exchange`].
     pub outbox: [Option<GrabEvent>; OUTBOX],
     /// Port of the fighter last linked by [`GrabState::catch`] or
@@ -1827,7 +1837,10 @@ fn cargo_common_interrupt(f: &mut Fighter) -> bool {
 /// loses `knockback_resist` again (floored at 0); the hit's damage, element,
 /// direction and `damage_player_num` pass through, so an element hit plays
 /// its colour (`ftdonkeythrowfdamage.c:32-42`). The percent was already
-/// added (`ftmain.c:3878`).
+/// added (`ftmain.c:3878`). With a fighter still held, the held fighter is
+/// then placed at the hand of the new pose and its parts updated
+/// (`ftdonkeythrowfdamage.c:44-51`): the settle pass does that once this
+/// status stands at its first frame ([`place_thrown`]).
 pub fn set_donkey_throwf_damage(f: &mut Fighter) {
     let resist = knockback_resist(f);
     f.hits.damage_knockback -= resist;
@@ -1845,6 +1858,40 @@ pub fn set_donkey_throwf_damage(f: &mut Fighter) {
         f.hits.damage_element,
         true,
     );
+    // `if (this_fp->catch_gobj != NULL)` (ftdonkeythrowfdamage.c:44).
+    if f.grab.catch.is_some() {
+        f.grab.is_place_held = true;
+    }
+}
+
+/// The tail of `ftDonkeyThrowFDamageSetStatus` (`ftdonkeythrowfdamage.c:44-51`)
+/// for a catcher whose [`GrabState::is_place_held`] is set: the held fighter
+/// takes the catcher's snapshot (its hand sampled from the `ThrowFDamage`
+/// pose `ftMainSetStatus` parsed), then `ftCommonThrownProcPhysics` places
+/// it there; its parts are resampled next ([`GrabState::is_parts_pending`]).
+/// Returns whether `held` was moved.
+pub fn place_thrown(catcher: &mut Fighter, held: &mut Fighter) -> bool {
+    if !core::mem::take(&mut catcher.grab.is_place_held)
+        || catcher.grab.catch != Some(held.port)
+        || held.grab.capture != Some(catcher.port)
+    {
+        return false;
+    }
+    held.grab.holder = Some(holder_of(catcher));
+    thrown_proc_physics(held);
+    held.grab.is_parts_pending = true;
+    true
+}
+
+/// `ftCommonThrownProcPhysics` @ 0x8014AB64: TopN at the catcher's hand
+/// (`ftCommonCapturePulledRotateScale`, all three coordinates); the rotation
+/// is taken from the hand when the joints are sampled ([`rotates_topn`]).
+pub fn thrown_proc_physics(f: &mut Fighter) {
+    if !is_thrown(f.status.status) {
+        return;
+    }
+    let Some(holder) = f.grab.holder else { return };
+    f.pos = held_attachment(f, holder);
 }
 
 /// Whether a hit on a fighter holding someone is absorbed by Donkey Kong's
@@ -2911,13 +2958,18 @@ fn catch_touches(catcher: &Fighter, other: &Fighter, rules: crate::team::TeamRul
     if dive && catcher.status.clock >= 14.0 {
         n = n.min(1);
     }
+    // `(other_fp->ga == nMPKineticsAir) && !is_hit_air ||
+    // (other_fp->ga == nMPKineticsGround) && !is_hit_ground` skips the box
+    // (ftmain.c:3732): Falcon Dive's second box is ground-only.
+    let airborne = !other.is_grounded();
     // Catch boxes only find the target's grabbable hurtboxes.
-    let hit = colls[..n].iter().any(|(hitbox, joint)| {
-        crate::hurtbox::catch_touches(
-            other,
-            catcher.joint_query(*joint, hitbox.offset),
-            hitbox.radius,
-        )
+    let hit = colls[..n].iter().any(|&(hitbox, joint, (air, ground))| {
+        (if airborne { air } else { ground })
+            && crate::hurtbox::catch_touches(
+                other,
+                catcher.joint_query(joint, hitbox.offset),
+                hitbox.radius,
+            )
     });
     hit
 }
@@ -3717,6 +3769,52 @@ mod tests {
         ));
     }
 
+    /// Falcon Dive's second catch box is ground-only (`MakeAttackColl`
+    /// `ga = 2`, `235_CaptainMainMotion.c:1635`): `ftMainSearchFighterCatch`
+    /// skips it for an airborne target (ftmain.c:244-245, 3732).
+    #[test]
+    #[cfg_attr(ssb64_stub_tables, ignore = "needs the ROM-generated tables")]
+    fn falcon_dive_s_far_box_catches_only_a_grounded_fighter() {
+        let mut captain = grounded(FighterKind::Captain, 0, 0.0);
+        crate::status::set_any_status(
+            &mut captain,
+            AnyStatus::Captain(crate::status::CaptainStatus::SpecialHi),
+            0.0,
+            StatusTiming::unknown(),
+        );
+        captain.status.set_time(13.0);
+        captain.grab.is_catchstatus = true;
+        assert!(crate::captain::dive_searching(&captain));
+        // TopN facing right: its z is the world x.
+        captain.joint_transforms[0] = Some(JointTransform {
+            axes: [
+                Vec3::new(0.0, 0.0, -1.0),
+                Vec3::new(0.0, 1.0, 0.0),
+                Vec3::new(1.0, 0.0, 0.0),
+            ],
+            origin: Vec3::ZERO,
+        });
+        // Inside the far box (z 400, radius 150) only; the near box is at
+        // z 180, radius 100.
+        let mut target = grounded(FighterKind::Mario, 1, 400.0);
+        target.pos.y = 260.0;
+        assert_eq!(
+            nearest_catch(&captain, [&target], TeamRules::FREE_FOR_ALL),
+            Some(1)
+        );
+        target.become_airborne();
+        assert_eq!(
+            nearest_catch(&captain, [&target], TeamRules::FREE_FOR_ALL),
+            None
+        );
+        // The near box reaches the air.
+        target.pos.x = 180.0;
+        assert_eq!(
+            nearest_catch(&captain, [&target], TeamRules::FREE_FOR_ALL),
+            Some(1)
+        );
+    }
+
     #[test]
     #[cfg_attr(ssb64_stub_tables, ignore = "needs the ROM-generated tables")]
     fn the_catch_takes_the_nearest_fighter_it_touches() {
@@ -4038,6 +4136,33 @@ mod tests {
         held.status.status = Status::ThrownCommon.into();
         refresh_held_attachment(&mut held);
         assert_eq!(held.pos, Vec3::new(40.0, 150.0, 0.0));
+    }
+
+    /// `ftDonkeyThrowFDamageSetStatus` with a fighter held places it at the
+    /// hand at once and asks for its parts (ftdonkeythrowfdamage.c:44-51).
+    #[cfg_attr(ssb64_stub_tables, ignore = "needs the ROM-generated tables")]
+    #[test]
+    fn donkey_s_throwf_damage_places_the_held_fighter_at_the_hand() {
+        let mut dk = grounded(FighterKind::Donkey, 0, 0.0);
+        dk.grab.catch = Some(1);
+        dk.hits.damage_knockback = 50.0;
+        dk.hits.damage_angle = 45;
+        dk.hits.damage_lr = 1.0;
+        let mut held = grounded(FighterKind::Mario, 1, 0.0);
+        held.grab.capture = Some(0);
+        held.status.status = Status::ThrownDonkeyF.into();
+        held.grab.holder = Some(holder_of(&dk));
+        set_donkey_throwf_damage(&mut dk);
+        assert!(dk.grab.is_place_held);
+        // The hand of the `ThrowFDamage` pose, sampled in the settle pass.
+        dk.grab.anchor = Some(Vec3::new(30.0, 400.0, 0.0));
+        dk.grab.anchor_transform = None;
+        assert!(place_thrown(&mut dk, &mut held));
+        assert!(!dk.grab.is_place_held);
+        assert!(held.grab.is_parts_pending);
+        assert_eq!(held.pos, Vec3::new(30.0, 400.0, 0.0));
+        // Once only.
+        assert!(!place_thrown(&mut dk, &mut held));
     }
 
     /// RE-371: the captured fighter faces away from its catcher in gameplay,

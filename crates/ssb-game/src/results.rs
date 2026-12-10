@@ -506,6 +506,139 @@ pub fn unlocks(backup: &crate::backup::Backup) -> [Option<crate::spgame::Unlock>
     out
 }
 
+/// `mnVSResultsGetBestManExcept`'s "no other human" (`666`).
+const NO_MAN: Option<usize> = None;
+
+/// Where `mnVSResultsGetBestManExcept`'s same-score scan starts. The source
+/// starts it at `first_man`, never written: the compiled code loads stack
+/// slot `sp+24` (mnvsresults.o 0x6374), stale from earlier calls. Assumed
+/// 0 (the scan over every player), pending a read of the original game.
+const BEST_MAN_EXCEPT_SCAN_START: usize = 0;
+
+/// `mnVSResultsGetBestMan` (mnvsresults.c:2935-2991) or, with `worst`,
+/// `mnVSResultsGetWorstMan` (3043-3098): the human with the most (least)
+/// points, ties to the higher (lower) handicap, then the lower port.
+/// `tie_exists` is always set (the scan starts on `first_man` itself), so
+/// the tie-break always runs, from the chosen human on.
+fn extreme_man(is_human: &[bool; 4], points: &[i32; 4], handicap: &[u8; 4], worst: bool) -> usize {
+    // At least two humans (`mnVSResultsGetManCount() >= 2`).
+    let mut first_man = is_human.iter().position(|&h| h).unwrap_or(0);
+    let mut tie_exists = false;
+    for i in first_man..4 {
+        if is_human[i] {
+            if points[first_man] == points[i] {
+                tie_exists = true;
+            }
+            if if worst {
+                points[first_man] > points[i]
+            } else {
+                points[first_man] < points[i]
+            } {
+                first_man = i;
+            }
+        }
+    }
+    if tie_exists {
+        for i in first_man..4 {
+            if is_human[i]
+                && points[first_man] == points[i]
+                && if worst {
+                    handicap[first_man] > handicap[i]
+                } else {
+                    handicap[first_man] < handicap[i]
+                }
+            {
+                first_man = i;
+            }
+        }
+    }
+    first_man
+}
+
+/// `mnVSResultsGetBestManExcept` (mnvsresults.c:2994-3041): another human
+/// on `player`'s points, else the other human with the most points (the
+/// last of them in port order when none beats it, then the first that
+/// does), else none.
+fn best_man_except(is_human: &[bool; 4], points: &[i32; 4], player: usize) -> Option<usize> {
+    for i in BEST_MAN_EXCEPT_SCAN_START..4 {
+        if is_human[i] && player != i && points[player] == points[i] {
+            return Some(i);
+        }
+    }
+    let mut found = NO_MAN;
+    for i in 0..4 {
+        if is_human[i] && player != i {
+            found = Some(i);
+        }
+    }
+    let mut found = found?;
+    for i in 0..4 {
+        if is_human[i] && player != i && found != i && points[found] < points[i] {
+            found = i;
+        }
+    }
+    Some(found)
+}
+
+/// `mnVSResultsSetAutoHandicaps` (mnvsresults.c:3102-3147): the best human
+/// down a level, the worst up one, by two where the other is at its bound;
+/// against both bounds a second best human takes the step.
+fn set_auto_handicaps(
+    handicap: &mut [u8; 4],
+    is_human: &[bool; 4],
+    points: &[i32; 4],
+    best: usize,
+    worst: usize,
+) {
+    let handicap_best = handicap[best];
+    let handicap_worst = handicap[worst];
+    if handicap_best == 1 && handicap_worst == 9 {
+    } else if handicap_best > 1 && handicap_worst < 9 {
+        handicap[best] = handicap[best].wrapping_sub(1);
+        handicap[worst] = handicap[worst].wrapping_add(1);
+    } else if handicap_best == 1 && handicap_worst < 8 {
+        handicap[worst] = handicap[worst].wrapping_add(2);
+    } else if handicap_best > 2 && handicap_worst == 9 {
+        handicap[best] = handicap[best].wrapping_sub(2);
+    } else if handicap_best == 1 && handicap_worst == 8 {
+        if let Some(other) = best_man_except(is_human, points, best) {
+            // A `u8`: an `other` at 1 wraps to 0 as in the source.
+            handicap[other] = handicap[other].wrapping_sub(1);
+            handicap[worst] = handicap[worst].wrapping_add(1);
+        }
+    } else if handicap_best == 2 && handicap_worst == 9 {
+        if let Some(other) = best_man_except(is_human, points, best) {
+            handicap[best] = handicap[best].wrapping_sub(1);
+            handicap[other] = handicap[other].wrapping_sub(1);
+        }
+    }
+}
+
+/// `mnVSResultsUpdateAutoHandicap` (mnvsresults.c:3150-3156), which
+/// `mnVSResultsFuncStart` runs after the rankings when the handicap is
+/// Auto (3356-3359): with two humans or more and a contest, the best and
+/// worst humans' handicaps in `state` (`gSCManagerTransferBattleState`)
+/// move toward each other.
+pub fn update_auto_handicap(results: &Results, state: &mut crate::players_vs::BattleState) {
+    if state.handicap != crate::players_vs::Handicap::Auto {
+        return;
+    }
+    let is_human = state
+        .players
+        .map(|p| p.pkind == crate::players_vs::PlayerKind::Man);
+    let man_count = is_human.iter().filter(|&&h| h).count();
+    if results.kind == Kind::NoContest || man_count < 2 {
+        return;
+    }
+    let mut handicap = state.players.map(|p| p.handicap);
+    let best = extreme_man(&is_human, &results.points, &handicap, false);
+    let worst = extreme_man(&is_human, &results.points, &handicap, true);
+    set_auto_handicaps(&mut handicap, &is_human, &results.points, best, worst);
+    for (p, h) in state.players.iter_mut().zip(handicap) {
+        p.handicap = h;
+    }
+}
+
 #[cfg(test)]
 #[path = "results_tests.rs"]
 mod tests;

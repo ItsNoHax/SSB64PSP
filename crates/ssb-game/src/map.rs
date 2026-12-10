@@ -152,6 +152,12 @@ pub struct AirOptions {
     /// ([`CEILHEAVY_VEL_Y_MIN`]): a ceiling contact stops the sweep and
     /// reports [`AirMoved::ceil_stop`].
     pub ceil_heavy: bool,
+    /// `MAP_PROC_TYPE_PROJECT` (mpcommon.c:520-533): a floor met puts the
+    /// body on its line without landing it (`mpProcessSetCollideFloor`,
+    /// then `mpProcessRunFloorEdgeAdjust` if `MAP_FLAG_FLOOR`), and the
+    /// substeps go on (`is_coll_end` stays clear); [`AirMoved::moved`]'s
+    /// floor stays `None`.
+    pub project: bool,
 }
 
 /// `mpCommonRunFighterSpecialCollisions`: the rise speed at which a ceiling
@@ -900,33 +906,47 @@ where
             point(prev, Vec2::new(0.0, previous.bottom)),
             point(pos, bottom),
         )
-        .map(|(h, _)| h)
-        .or_else(|| adjacent_horizontal(&surfaces, &current, Kind::Floor, pos, coll.bottom));
-        if let Some(hit) = floor.filter(|h| {
+        .map(|(h, _)| h);
+        // `mpProcessCheckTestFloorCollisionAdjNew` (mpprocess.c:2029-2079):
+        // a sweep hit the PASS / `ignore_line_id` filter or `proc_map`
+        // (`sMPCommonProcPass`, here `skip_pass`) rejects still tries the
+        // floor beside a wall met this substep, under the same tests.
+        let accept = |h: &Contact| {
             h.flags & collision::flags::PASS == 0
                 || (!options.skip_pass && Some(h.line) != options.ignore_line)
-        }) {
+        };
+        let floor = floor.filter(accept).or_else(|| {
+            adjacent_horizontal(&surfaces, &current, Kind::Floor, pos, coll.bottom).filter(accept)
+        });
+        if let Some(hit) = floor {
             contacts.floor = true;
-            let mut moved = land(&surfaces, coll, pos, hit);
-            if let Some(floor) = moved.floor {
-                adjust_edges(
-                    &surfaces,
-                    *coll,
-                    &mut moved.pos,
-                    Kind::Floor,
-                    Contact {
-                        line: floor.line,
-                        flags: floor.flags,
-                        normal: floor.normal,
-                    },
-                );
+            if options.project {
+                // `mpProcessSetCollideFloor` + `mpProcessRunFloorEdgeAdjust`;
+                // a miss leaves `mpProcessSetCollProjectFloorID`, which
+                // moves nothing.
+                collide_floor(&surfaces, *coll, &mut pos, hit);
+            } else {
+                let mut moved = land(&surfaces, coll, pos, hit);
+                if let Some(floor) = moved.floor {
+                    adjust_edges(
+                        &surfaces,
+                        *coll,
+                        &mut moved.pos,
+                        Kind::Floor,
+                        Contact {
+                            line: floor.line,
+                            flags: floor.flags,
+                            normal: floor.normal,
+                        },
+                    );
+                }
+                return AirMoved {
+                    moved,
+                    contacts,
+                    cliff: None,
+                    ceil_stop,
+                };
             }
-            return AirMoved {
-                moved,
-                contacts,
-                cliff: None,
-                ceil_stop,
-            };
         }
         let check = options.cliff;
         if check.enabled {
@@ -1908,9 +1928,16 @@ where
             point(prev, bottom),
             point(pos, bottom),
         )
-        .map(|(h, _)| h)
-        .or_else(|| adjacent_horizontal(&surfaces, &current, Kind::Floor, pos, coll.bottom))
-        .filter(|h| h.flags & collision::flags::PASS == 0 || Some(h.line) != ignore_line);
+        .map(|(h, _)| h);
+        // `mpProcessRunFloorCollisionAdjNewNULL` (mpcommon.c:785,
+        // mpprocess.c:2029-2079): a sweep hit the PASS / `ignore_line_id`
+        // filter rejects still tries the floor beside a wall met this
+        // substep.
+        let accept =
+            |h: &Contact| h.flags & collision::flags::PASS == 0 || Some(h.line) != ignore_line;
+        let floor = floor.filter(accept).or_else(|| {
+            adjacent_horizontal(&surfaces, &current, Kind::Floor, pos, coll.bottom).filter(accept)
+        });
         if let Some(hit) = floor {
             if !hitlag && faces(diff, hit.normal) {
                 // `mpProcessSetLandingFloor`.

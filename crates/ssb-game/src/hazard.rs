@@ -578,7 +578,9 @@ where
     F: crate::map::SurfaceSet<I>,
     I: IntoIterator<Item = crate::weapon::MapSurface>,
 {
-    // `MAP_PROC_TYPE_PROJECT`: floors stop the body but it stays airborne.
+    // `MAP_PROC_TYPE_PROJECT` (mpcommon.c:520-533): a floor puts the body
+    // on its line (`mpProcessSetCollideFloor`), the substeps go on, and it
+    // stays airborne.
     let push = core::mem::take(&mut f.hazard.vel_push);
     let from = f.pos;
     let moved = crate::map::move_air_pushed(
@@ -586,7 +588,10 @@ where
         from,
         target,
         push,
-        crate::map::AirOptions::default(),
+        crate::map::AirOptions {
+            project: true,
+            ..Default::default()
+        },
         surfaces.borrowed(),
     );
     f.pos = moved.moved.pos;

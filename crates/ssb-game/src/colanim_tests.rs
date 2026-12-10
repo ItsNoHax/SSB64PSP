@@ -419,6 +419,28 @@ fn a_full_charge_flashes_until_it_is_spent() {
     assert_eq!(s.colanim.id, ColAnimId::FIGHTER_COMMON_SPECIAL_N_CHARGE);
 }
 
+/// Kirby holding a full copied Giant Punch flashes for every Donkey Kong
+/// copy, Giant Donkey Kong included (ftparam.c:1288).
+#[test]
+#[cfg_attr(ssb64_stub_tables, ignore = "needs the ROM-generated tables")]
+fn kirby_s_full_copied_giant_punch_flashes_for_each_donkey_kind() {
+    for copy in [
+        FighterKind::Donkey,
+        FighterKind::PolyDonkey,
+        FighterKind::GiantDonkey,
+    ] {
+        let mut k = fighter(FighterKind::Kirby);
+        k.kirby.copy_id = copy;
+        k.kirby.copy.donkey_charge_level = crate::kirby_copy::GIANTPUNCH_CHARGE_MAX;
+        reset_stat_update(&mut k);
+        assert_eq!(
+            k.colanim.id,
+            ColAnimId::FIGHTER_COMMON_SPECIAL_N_CHARGE,
+            "{copy:?}"
+        );
+    }
+}
+
 #[test]
 #[cfg_attr(ssb64_stub_tables, ignore = "needs the ROM-generated tables")]
 fn a_fast_fall_flashes_at_once() {

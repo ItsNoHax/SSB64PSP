@@ -196,12 +196,13 @@ pub fn topn_local(f: &crate::fighter::Fighter) -> PartMtx {
 /// TopN's `rotate.y`: `lr * 90°` from `ftMainSetStatus` (a status that
 /// flips `lr` part-way, Turn's pivot or a roll, keeps it, RE-468), or the
 /// yaw a status writes itself: Master Hand's `lr = 0`, an entry's, an item
-/// throw's or turn's, a pipe's.
+/// throw's or turn's, a pipe's, the Reflector's turn.
 pub fn topn_yaw(f: &crate::fighter::Fighter) -> f32 {
     crate::boss::model_yaw(f)
         .or_else(|| crate::appear::model_yaw(f))
         .or_else(|| crate::item_throw::model_yaw(f))
         .or_else(|| crate::dokan::model_yaw(f))
+        .or_else(|| crate::status::fox_reflector_model_yaw(f))
         .unwrap_or(f.topn_lr * f_clc_dtor32(90.0))
 }
 
