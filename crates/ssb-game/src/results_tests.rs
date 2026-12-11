@@ -195,19 +195,21 @@ fn auto_handicap_respects_its_bounds() {
         auto_handicap([3, 0, 0, 0], [s(1), s(9), None, None]),
         [1, 9, 9, 9]
     );
+    // Best at 1, worst at 8: `mnVSResultsGetBestManExcept` returns a stray
+    // index (RE-592), so only the worst steps up. The N64 measured 8 -> 9
+    // with the best at 1 (P0 losing a 1-stock battle to P1).
     assert_eq!(
         auto_handicap([3, 0, 0, 0], [s(1), s(8), None, None]),
-        [1, 8, 9, 9]
+        [1, 9, 9, 9]
     );
-    // Best at 1, worst at 8: the second best (most points) steps down.
     assert_eq!(
         auto_handicap([5, 3, 0, 1], [s(1), s(4), s(8), s(4)]),
-        [1, 3, 9, 4]
+        [1, 4, 9, 4]
     );
-    // Best at 2, worst at 9: best and the human on its points step down.
+    // Best at 2, worst at 9: only the best steps down.
     assert_eq!(
         auto_handicap([5, 0, 5, 0], [s(2), s(9), s(2), None]),
-        [1, 9, 1, 9]
+        [1, 9, 2, 9]
     );
 }
 

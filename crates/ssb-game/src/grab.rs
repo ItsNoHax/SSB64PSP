@@ -391,16 +391,13 @@ pub fn has_catch(kind: FighterKind) -> bool {
     !kind.is_polygon()
 }
 
+/// [`catch_colls`]' boxes: `(hitbox, joint, (is_hit_air, is_hit_ground))`.
+type CatchColls = [(Hitbox, u8, (bool, bool)); crate::motion::SCRIPT_ATTACK_COLLS_MAX];
+
 /// The catch boxes the status's motion script makes, `(hitbox, joint)`:
 /// `Catch` (active over [`catch_coll_frames`]), Falcon Dive, Inhale and
 /// Egg Lay. Only the offset, radius and joint are read.
-fn catch_colls(
-    kind: FighterKind,
-    status: AnyStatus,
-) -> (
-    [(Hitbox, u8, (bool, bool)); crate::motion::SCRIPT_ATTACK_COLLS_MAX],
-    usize,
-) {
+fn catch_colls(kind: FighterKind, status: AnyStatus) -> (CatchColls, usize) {
     let (colls, n) = crate::motion::script_attack_colls(kind, status);
     let mut out = [(Hitbox::NONE, 0, (false, false)); crate::motion::SCRIPT_ATTACK_COLLS_MAX];
     for (o, &(_, joint, hitbox, reach)) in out.iter_mut().zip(&colls[..n]) {

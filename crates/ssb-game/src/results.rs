@@ -506,20 +506,14 @@ pub fn unlocks(backup: &crate::backup::Backup) -> [Option<crate::spgame::Unlock>
     out
 }
 
-/// `mnVSResultsGetBestManExcept`'s "no other human" (`666`).
-const NO_MAN: Option<usize> = None;
-
-/// Where `mnVSResultsGetBestManExcept`'s same-score scan starts. The source
-/// starts it at `first_man`, never written: the compiled code loads stack
-/// slot `sp+24` (mnvsresults.o 0x6374), stale from earlier calls. Assumed
-/// 0 (the scan over every player), pending a read of the original game.
-const BEST_MAN_EXCEPT_SCAN_START: usize = 0;
-
 /// `mnVSResultsGetBestMan` (mnvsresults.c:2935-2991) or, with `worst`,
 /// `mnVSResultsGetWorstMan` (3043-3098): the human with the most (least)
 /// points, ties to the higher (lower) handicap, then the lower port.
 /// `tie_exists` is always set (the scan starts on `first_man` itself), so
 /// the tie-break always runs, from the chosen human on.
+// The C loops also start at `first_man` and move it inside the loop
+// without moving `i`: the range bound is read once, as here.
+#[allow(clippy::mut_range_bound)]
 fn extreme_man(is_human: &[bool; 4], points: &[i32; 4], handicap: &[u8; 4], worst: bool) -> usize {
     // At least two humans (`mnVSResultsGetManCount() >= 2`).
     let mut first_man = is_human.iter().position(|&h| h).unwrap_or(0);
@@ -555,41 +549,31 @@ fn extreme_man(is_human: &[bool; 4], points: &[i32; 4], handicap: &[u8; 4], wors
     first_man
 }
 
-/// `mnVSResultsGetBestManExcept` (mnvsresults.c:2994-3041): another human
-/// on `player`'s points, else the other human with the most points (the
-/// last of them in port order when none beats it, then the first that
-/// does), else none.
-fn best_man_except(is_human: &[bool; 4], points: &[i32; 4], player: usize) -> Option<usize> {
-    for i in BEST_MAN_EXCEPT_SCAN_START..4 {
-        if is_human[i] && player != i && points[player] == points[i] {
-            return Some(i);
-        }
-    }
-    let mut found = NO_MAN;
-    for i in 0..4 {
-        if is_human[i] && player != i {
-            found = Some(i);
-        }
-    }
-    let mut found = found?;
-    for i in 0..4 {
-        if is_human[i] && player != i && found != i && points[found] < points[i] {
-            found = i;
-        }
-    }
-    Some(found)
+/// What `mnVSResultsGetBestManExcept` (mnvsresults.c:2994-3041) returns
+/// in the original game: never a player. Its same-score scan starts at the
+/// never-written `first_man`, which the compiled code loads from stack slot
+/// `sp+24`; on the N64 that slot holds the stale pointer `0x800A44E0` on
+/// this call path (stock, time and team battles alike, RE-592). The `slti`
+/// bound makes it a start index of -2146822944, so the scan reads
+/// `is_human[]` and `sMNVSResultsPoints[]` far out of bounds and returns
+/// the first stray index whose words match: not a port, and not `666`.
+/// Its caller's `players[other].handicap--` then lands outside the four
+/// players (an unmodelled stray write), so only the other step is seen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BestManExcept {
+    /// An out-of-range index from the stray scan.
+    Stray,
+}
+
+fn best_man_except() -> BestManExcept {
+    BestManExcept::Stray
 }
 
 /// `mnVSResultsSetAutoHandicaps` (mnvsresults.c:3102-3147): the best human
 /// down a level, the worst up one, by two where the other is at its bound;
-/// against both bounds a second best human takes the step.
-fn set_auto_handicaps(
-    handicap: &mut [u8; 4],
-    is_human: &[bool; 4],
-    points: &[i32; 4],
-    best: usize,
-    worst: usize,
-) {
+/// against both bounds the "second best" is a stray index, so one step only
+/// ([`BestManExcept`]).
+fn set_auto_handicaps(handicap: &mut [u8; 4], best: usize, worst: usize) {
     let handicap_best = handicap[best];
     let handicap_worst = handicap[worst];
     if handicap_best == 1 && handicap_worst == 9 {
@@ -601,16 +585,12 @@ fn set_auto_handicaps(
     } else if handicap_best > 2 && handicap_worst == 9 {
         handicap[best] = handicap[best].wrapping_sub(2);
     } else if handicap_best == 1 && handicap_worst == 8 {
-        if let Some(other) = best_man_except(is_human, points, best) {
-            // A `u8`: an `other` at 1 wraps to 0 as in the source.
-            handicap[other] = handicap[other].wrapping_sub(1);
-            handicap[worst] = handicap[worst].wrapping_add(1);
-        }
+        // `other != 666`; `players[other].handicap--` misses every port.
+        let BestManExcept::Stray = best_man_except();
+        handicap[worst] = handicap[worst].wrapping_add(1);
     } else if handicap_best == 2 && handicap_worst == 9 {
-        if let Some(other) = best_man_except(is_human, points, best) {
-            handicap[best] = handicap[best].wrapping_sub(1);
-            handicap[other] = handicap[other].wrapping_sub(1);
-        }
+        let BestManExcept::Stray = best_man_except();
+        handicap[best] = handicap[best].wrapping_sub(1);
     }
 }
 
@@ -633,7 +613,7 @@ pub fn update_auto_handicap(results: &Results, state: &mut crate::players_vs::Ba
     let mut handicap = state.players.map(|p| p.handicap);
     let best = extreme_man(&is_human, &results.points, &handicap, false);
     let worst = extreme_man(&is_human, &results.points, &handicap, true);
-    set_auto_handicaps(&mut handicap, &is_human, &results.points, best, worst);
+    set_auto_handicaps(&mut handicap, best, worst);
     for (p, h) in state.players.iter_mut().zip(handicap) {
         p.handicap = h;
     }

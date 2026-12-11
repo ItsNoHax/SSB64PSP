@@ -1319,19 +1319,18 @@ pub const fn attack_coll_reach(w3: u32) -> (bool, bool) {
     (w3 & 1 != 0, w3 & 2 != 0)
 }
 
+/// [`script_attack_colls`]' boxes: `(attack id, joint, hitbox,
+/// (is_hit_air, is_hit_ground))`.
+pub type ScriptAttackColls =
+    [(usize, i8, crate::attack::Hitbox, (bool, bool)); SCRIPT_ATTACK_COLLS_MAX];
+
 /// The `MakeAttackColl` commands the status's motion script makes, in
 /// script order, by [`decode_attack_coll`], each with its
 /// [`attack_coll_reach`]: the script is read once straight through, into
 /// subroutines and gotos, to its `End` (loops run once). Only for scripts
 /// whose boxes the port tests outside the attack-collision update, such as
 /// the catch boxes.
-pub fn script_attack_colls(
-    kind: FighterKind,
-    status: AnyStatus,
-) -> (
-    [(usize, i8, crate::attack::Hitbox, (bool, bool)); SCRIPT_ATTACK_COLLS_MAX],
-    usize,
-) {
+pub fn script_attack_colls(kind: FighterKind, status: AnyStatus) -> (ScriptAttackColls, usize) {
     let mut out = [(0, 0, crate::attack::Hitbox::NONE, (false, false)); SCRIPT_ATTACK_COLLS_MAX];
     let mut n = 0;
     let (Some(desc), Some(table)) = (motion_desc(kind, status), fighter_scripts(kind)) else {
